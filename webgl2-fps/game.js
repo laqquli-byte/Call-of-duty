@@ -339,15 +339,31 @@ void main() {
   }
 
   const SPEC = {
-    grunt:  { hp: 100, spd: 2.2, score: 100, dmg: 6,  shoot: true,  melee: false, hitR: 0.55, headR: 0.3,  color: [0.85, 0.2, 0.18], head: [0.95, 0.3, 0.26] },
-    rusher: { hp: 60,  spd: 4.4, score: 150, dmg: 12, shoot: false, melee: true,  hitR: 0.45, headR: 0.26, color: [0.95, 0.55, 0.1], head: [1.0, 0.65, 0.2]  },
-    heavy:  { hp: 280, spd: 1.5, score: 250, dmg: 11, shoot: true,  melee: false, hitR: 0.7,  headR: 0.34, color: [0.45, 0.3, 0.9],  head: [0.6, 0.45, 1.0]  },
+    grunt:  { hp: 100, spd: 2.2, score: 100, dmg: 6,  shoot: true,  melee: false, hitR: 0.55, headR: 0.3,  color: [0.85, 0.2, 0.18], head: [0.95, 0.3, 0.26], burst: 2 },
+    rusher: { hp: 60,  spd: 4.4, score: 150, dmg: 12, shoot: false, melee: true,  hitR: 0.45, headR: 0.26, color: [0.95, 0.55, 0.1], head: [1.0, 0.65, 0.2], burst: 0 },
+    heavy:  { hp: 280, spd: 1.5, score: 250, dmg: 11, shoot: true,  melee: false, hitR: 0.7,  headR: 0.34, color: [0.45, 0.3, 0.9],  head: [0.6, 0.45, 1.0], burst: 3 },
+    boss:   { hp: 950, spd: 1.35, score: 1500, dmg: 16, shoot: true, melee: false, hitR: 1.05, headR: 0.55, color: [0.75, 0.12, 0.12], head: [0.9, 0.2, 0.15], burst: 5, scale: 1.9, boss: true },
   };
+
+  const WPN = {
+    rifle:   { name: 'TÜFEK',   dmg: 34, head: 90, mag: 30, res: 90,  rate: 0.11,  reload: 1.4, spread: 0.016, pellets: 1, kick: 0.005,  kickAds: 0.0025, snd: 'rifle' },
+    shotgun: { name: 'POMPALI', dmg: 13, head: 26, mag: 6,  res: 30,  rate: 0.85,  reload: 2.2, spread: 0.05,  pellets: 8, kick: 0.014,  kickAds: 0.007,  snd: 'shotgun' },
+    smg:     { name: 'HAFİ',    dmg: 18, head: 48, mag: 40, res: 160, rate: 0.065, reload: 1.7, spread: 0.026, pellets: 1, kick: 0.0035, kickAds: 0.0018, snd: 'smg' },
+  };
+  let arsenal = null;
+  function newArsenal() {
+    return {
+      rifle:   { ammo: WPN.rifle.mag,   res: WPN.rifle.res },
+      shotgun: { ammo: WPN.shotgun.mag, res: WPN.shotgun.res },
+      smg:     { ammo: WPN.smg.mag,     res: WPN.smg.res },
+    };
+  }
+  const wpn = () => WPN[player.weapon];
 
   const player = {
     x: 0, z: 10, vx: 0, vz: 0,
     yaw: Math.PI, pitch: 0,
-    hp: 100, ammo: 30, magSize: 30, reserve: 90,
+    hp: 100, weapon: 'rifle', grenades: 2,
     reloading: 0, lastDamage: -99, bobPhase: 0,
   };
   let enemies = [];
@@ -362,6 +378,12 @@ void main() {
   let fireCooldown = 0, flash = 0, recoil = 0, recoilAccum = 0, shake = 0;
   let fovCur = 75;
   let combo = 0, comboTimer = 0;
+  let grenadesArr = [], explosions = [];
+  let paused = false;
+  let multikill = 0, lastKillTime = -99, streak = 0;
+  let sensMul = 1;
+  let bestScore = 0;
+  try { bestScore = +(localStorage.getItem('codfps_best') || 0); sensMul = clamp(+(localStorage.getItem('codfps_sens') || 1), 0.4, 2.2) || 1; } catch (e) {}
   let elapsed = 0, playing = false, dead = false;
   const keys = {};
   const joy = { id: null, x: 0, y: 0, ox: 0, oy: 0 };
@@ -376,6 +398,8 @@ void main() {
     btnFire: $('btnFire'), dmgdir: $('dmgdir'), popups: $('popups'), combo: $('combo'),
     crosshair: $('crosshair'),
     statAcc: $('statAcc'), statHead: $('statHead'), statScore: $('statScore'), statKills: $('statKills'), statWave: $('statWave'),
+    wname: $('wname'), nadeCt: $('nadeCt'), bossbar: $('bossbar'), bossfill: $('bossfill'), announce: $('announce'),
+    minimap: $('minimap'), pause: $('pause'), menuBest: $('menuBest'), bestScore: $('bestScore'), newRec: $('newRec'),
   };
   let lastScore = -1, lastKills = -1, lastAmmoTxt = '', lastHp = -1, lastEcount = -1;
   let hmTimer = 0, chTimer = 0;
@@ -385,6 +409,12 @@ void main() {
     ui.banner.classList.remove('show');
     void ui.banner.offsetWidth;
     ui.banner.classList.add('show');
+  }
+  function announce(text) {
+    ui.announce.textContent = text;
+    ui.announce.classList.remove('show');
+    void ui.announce.offsetWidth;
+    ui.announce.classList.add('show');
   }
   function hitmark(head) {
     ui.hitmarker.classList.toggle('head', !!head);
@@ -489,11 +519,28 @@ void main() {
     o.start(t);
     o.stop(t + dur + 0.05);
   }
-  const sndShoot = () => {
-    playNoise(0.4, 0.08, 2600);
-    playNoise(0.22, 0.16, 500);
-    playTone(140, 0.07, 0.2, 'sawtooth', 0, 60);
+  const sndShoot = w => {
+    if (w === 'shotgun') {
+      playNoise(0.55, 0.18, 1300);
+      playNoise(0.3, 0.3, 320);
+      playTone(85, 0.13, 0.3, 'sawtooth', 0, 38);
+    } else if (w === 'smg') {
+      playNoise(0.26, 0.05, 3400);
+      playNoise(0.14, 0.09, 600);
+      playTone(190, 0.04, 0.14, 'sawtooth', 0, 100);
+    } else {
+      playNoise(0.4, 0.08, 2600);
+      playNoise(0.22, 0.16, 500);
+      playTone(140, 0.07, 0.2, 'sawtooth', 0, 60);
+    }
   };
+  const sndBoom = () => {
+    playNoise(0.75, 0.55, 200);
+    playNoise(0.4, 0.2, 900);
+    playTone(55, 0.55, 0.5, 'sine', 0, 28);
+  };
+  const sndThrow = () => playNoise(0.14, 0.1, 1400);
+  const sndSwap = () => playTone(420, 0.04, 0.14, 'square');
   const sndEnemy = d => playNoise(clamp(0.26 * (1 - d / 30), 0.03, 0.26), 0.1, 700);
   const sndHit = head => {
     playTone(head ? 1400 : 1100, 0.05, 0.22, 'square');
@@ -504,9 +551,10 @@ void main() {
   const sndMelee = () => playNoise(0.3, 0.12, 350);
   const sndPickup = () => { playTone(600, 0.07, 0.2, 'sine'); playTone(1200, 0.1, 0.2, 'sine', 0.07); };
   const sndReload = () => {
-    playTone(700, 0.04, 0.18, 'square');
-    playTone(500, 0.04, 0.18, 'square', 0.5);
-    playTone(900, 0.05, 0.2, 'square', 1.1);
+    const k = player.weapon === 'shotgun' ? 0.6 : player.weapon === 'smg' ? 1.2 : 1;
+    playTone(700 * k, 0.04, 0.18, 'square');
+    playTone(500 * k, 0.04, 0.18, 'square', 0.5);
+    playTone(900 * k, 0.05, 0.2, 'square', 1.1);
   };
   const sndDry = () => playTone(500, 0.03, 0.15, 'square');
 
@@ -514,7 +562,7 @@ void main() {
   function startMusic() {
     if (!AC || musicTimer) return;
     musicTimer = setInterval(() => {
-      if (!playing) return;
+      if (!playing || paused) return;
       musicTick++;
       if (musicTick % 8 === 0) playTone(110, 0.3, 0.5, 'sine', 0, 38);
       if (musicTick % 8 === 4) playTone(90, 0.25, 0.35, 'sine', 0, 36);
@@ -536,9 +584,60 @@ void main() {
   }
 
   function startReload() {
-    if (player.reloading > 0 || player.ammo === player.magSize || player.reserve <= 0) return;
-    player.reloading = 1.4;
+    const a = arsenal[player.weapon];
+    if (player.reloading > 0 || a.ammo === wpn().mag || a.res <= 0) return;
+    player.reloading = wpn().reload;
     sndReload();
+  }
+
+  function switchWeapon(w) {
+    if (!WPN[w] || w === player.weapon || player.reloading > 0) return;
+    player.weapon = w;
+    sndSwap();
+    updateWeaponBar();
+    lastAmmoTxt = '';
+  }
+
+  function updateWeaponBar() {
+    ui.wname.textContent = wpn().name;
+    $('btnW1').classList.toggle('active', player.weapon === 'rifle');
+    $('btnW2').classList.toggle('active', player.weapon === 'shotgun');
+    $('btnW3').classList.toggle('active', player.weapon === 'smg');
+  }
+
+  function throwNade() {
+    if (player.grenades <= 0 || !playing || paused || dead) return;
+    player.grenades--;
+    ui.nadeCt.textContent = player.grenades;
+    const { f } = camBasis();
+    grenadesArr.push({
+      x: player.x + f[0] * 0.6, y: 1.55, z: player.z + f[2] * 0.6,
+      vx: f[0] * 12, vy: f[1] * 12 + 2.6, vz: f[2] * 12,
+      fuse: 2.3, spin: Math.random() * 6,
+    });
+    sndThrow();
+  }
+
+  function explode(x, y, z) {
+    explosions.push({ x, z, t: 0 });
+    burst([x, 0.9, z], [1, 0.6, 0.2], 26, 8);
+    burst([x, 1.3, z], [0.35, 0.35, 0.38], 16, 4.5);
+    shake = Math.min(1.2, shake + 0.7);
+    sndBoom();
+    const R = 7;
+    for (const e of enemies) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.x - x, e.z - z);
+      if (d < R) {
+        const dmg = Math.round(140 * (1 - d / R) + 20);
+        e.hp -= dmg;
+        e.flash = 1;
+        popup([e.x, 1.5, e.z], '-' + dmg, false);
+        if (e.hp <= 0) killEnemy(e, [e.x, 1.2, e.z]);
+      }
+    }
+    const pd = Math.hypot(player.x - x, player.z - z);
+    if (pd < R * 0.7) damagePlayer(Math.round(28 * (1 - pd / (R * 0.7))) + 2, x, z);
   }
 
   function raySphere(o, d, c, r) {
@@ -562,85 +661,118 @@ void main() {
 
   function fire() {
     if (player.reloading > 0) return;
-    if (player.ammo <= 0) {
+    const a = arsenal[player.weapon];
+    const W = wpn();
+    if (a.ammo <= 0) {
       sndDry();
-      if (player.reserve > 0) startReload();
+      if (a.res > 0) startReload();
       return;
     }
-    player.ammo--;
+    a.ammo--;
     shotsFired++;
-    fireCooldown = ads ? 0.13 : 0.11;
+    fireCooldown = W.rate;
     flash = 1;
     recoil = 1;
-    recoilAccum = Math.min(0.06, recoilAccum + (ads ? 0.002 : 0.004));
-    player.pitch = clamp(player.pitch + (ads ? 0.0025 : 0.005), -1.45, 1.45);
+    recoilAccum = Math.min(0.08, recoilAccum + (ads ? W.kickAds : W.kick));
+    player.pitch = clamp(player.pitch + (ads ? W.kickAds : W.kick), -1.45, 1.45);
     crosshairKick();
-    sndShoot();
+    sndShoot(W.snd);
     const { f, r, u } = camBasis();
     const spd2 = Math.hypot(player.vx, player.vz);
-    const spread = ads ? 0.004 : 0.016 + spd2 * 0.0035 + (sprint ? 0.02 : 0);
-    let dir = [
-      f[0] + r[0]*rand(-1,1)*spread + u[0]*rand(-1,1)*spread,
-      f[1] + u[1]*rand(-1,1)*spread,
-      f[2] + r[2]*rand(-1,1)*spread + u[2]*rand(-1,1)*spread,
-    ];
-    const dl = Math.hypot(dir[0], dir[1], dir[2]);
-    dir = dir.map(v => v / dl);
-
-    if (IS_TOUCH) {
-      let steer = null, bestAng = 0.075;
-      for (const e of enemies) {
-        const to = [e.x - player.x, -0.6, e.z - player.z];
-        const d = Math.hypot(to[0], to[1], to[2]);
-        if (d > 40) continue;
-        const dot = (to[0]*dir[0] + to[1]*dir[1] + to[2]*dir[2]) / d;
-        const ang = Math.acos(clamp(dot, -1, 1));
-        if (ang < bestAng) { bestAng = ang; steer = to.map(v => v / d); }
-      }
-      if (steer && !ads) {
-        dir = [
-          dir[0] + (steer[0] - dir[0]) * 0.85,
-          dir[1] + (steer[1] - dir[1]) * 0.85,
-          dir[2] + (steer[2] - dir[2]) * 0.85,
-        ];
-        const fl2 = Math.hypot(dir[0], dir[1], dir[2]);
-        dir = dir.map(v => v / fl2);
-      }
-    }
-
+    const baseSpread = W.spread * (ads ? 0.28 : 1) + spd2 * 0.0035 + (sprint ? 0.02 : 0);
     const eye = [player.x, 1.7, player.z];
     const inflate = IS_TOUCH && !ads ? 0.13 : 0;
-    let best = null;
-    for (const e of enemies) {
-      const s = SPEC[e.type];
-      const tHead = raySphere(eye, dir, [e.x, 1.62, e.z], s.headR + inflate);
-      const tBody = raySphere(eye, dir, [e.x, 1.0, e.z], s.hitR + inflate);
-      let t = -1, head = false;
-      if (tHead >= 0 && (tBody < 0 || tHead <= tBody + 0.2)) { t = tHead; head = true; }
-      else if (tBody >= 0) t = tBody;
-      if (t >= 0 && (!best || t < best.t)) best = { e, t, head };
-    }
     const muzzle = [
-      eye[0] + dir[0]*0.55 + r[0]*(ads ? 0.04 : 0.22),
-      eye[1] + dir[1]*0.55 - (ads ? 0.12 : 0.2),
-      eye[2] + dir[2]*0.55 + r[2]*(ads ? 0.04 : 0.22),
+      eye[0] + f[0]*0.55 + r[0]*(ads ? 0.04 : 0.22),
+      eye[1] + f[1]*0.55 - (ads ? 0.12 : 0.2),
+      eye[2] + f[2]*0.55 + r[2]*(ads ? 0.04 : 0.22),
     ];
-    if (best) {
-      const end = [eye[0]+dir[0]*best.t, eye[1]+dir[1]*best.t, eye[2]+dir[2]*best.t];
-      const dmg = best.head ? 90 : 34;
-      best.e.hp -= dmg;
-      best.e.flash = 1;
-      shotsHit++;
-      if (best.head) headshotHits++;
-      hitmark(best.head);
-      sndHit(best.head);
-      burst(end, best.head ? [1, 0.3, 0.2] : [1, 0.7, 0.3], 4, 2);
-      if (best.e.hp <= 0) killEnemy(best.e, end);
-      else popup(end, '-' + dmg, best.head);
-      tracers.push({ a: muzzle, b: end, life: 1, c: [1, 0.85, 0.4] });
-    } else {
-      tracers.push({ a: muzzle, b: [eye[0]+dir[0]*60, eye[1]+dir[1]*60, eye[2]+dir[2]*60], life: 1, c: [1, 0.85, 0.4] });
+    const dmgAcc = new Map();
+    let anyHead = false, hitAny = false;
+    for (let pel = 0; pel < W.pellets; pel++) {
+      const spread = baseSpread;
+      let dir = [
+        f[0] + r[0]*rand(-1,1)*spread + u[0]*rand(-1,1)*spread,
+        f[1] + u[1]*rand(-1,1)*spread,
+        f[2] + r[2]*rand(-1,1)*spread + u[2]*rand(-1,1)*spread,
+      ];
+      const dl = Math.hypot(dir[0], dir[1], dir[2]);
+      dir = dir.map(v => v / dl);
+
+      if (IS_TOUCH) {
+        let steer = null, bestAng = 0.075;
+        for (const e of enemies) {
+          const to = [e.x - player.x, -0.6, e.z - player.z];
+          const d = Math.hypot(to[0], to[1], to[2]);
+          if (d > 40) continue;
+          const dot = (to[0]*dir[0] + to[1]*dir[1] + to[2]*dir[2]) / d;
+          const ang = Math.acos(clamp(dot, -1, 1));
+          if (ang < bestAng) { bestAng = ang; steer = to.map(v => v / d); }
+        }
+        if (steer && !ads) {
+          dir = [
+            dir[0] + (steer[0] - dir[0]) * 0.85,
+            dir[1] + (steer[1] - dir[1]) * 0.85,
+            dir[2] + (steer[2] - dir[2]) * 0.85,
+          ];
+          const fl2 = Math.hypot(dir[0], dir[1], dir[2]);
+          dir = dir.map(v => v / fl2);
+        }
+      }
+
+      let best = null;
+      for (const e of enemies) {
+        if (e.dead) continue;
+        const s = SPEC[e.type];
+        const tHead = raySphere(eye, dir, [e.x, 1.62 * (s.scale || 1), e.z], s.headR + inflate);
+        const tBody = raySphere(eye, dir, [e.x, 1.0 * (s.scale || 1), e.z], s.hitR + inflate);
+        let t = -1, head = false;
+        if (tHead >= 0 && (tBody < 0 || tHead <= tBody + 0.2)) { t = tHead; head = true; }
+        else if (tBody >= 0) t = tBody;
+        if (t >= 0 && (!best || t < best.t)) best = { e, t, head };
+      }
+      if (best) {
+        hitAny = true;
+        if (best.head) anyHead = true;
+        const end = [eye[0]+dir[0]*best.t, eye[1]+dir[1]*best.t, eye[2]+dir[2]*best.t];
+        const dmg = best.head ? W.head : W.dmg;
+        const acc = dmgAcc.get(best.e) || { dmg: 0, end, head: false };
+        acc.dmg += dmg;
+        acc.head = acc.head || best.head;
+        dmgAcc.set(best.e, acc);
+        burst(end, best.head ? [1, 0.3, 0.2] : [1, 0.7, 0.3], 4, 2);
+        tracers.push({ a: muzzle, b: end, life: 1, c: [1, 0.85, 0.4] });
+      } else if (W.pellets <= 2) {
+        tracers.push({ a: muzzle, b: [eye[0]+dir[0]*60, eye[1]+dir[1]*60, eye[2]+dir[2]*60], life: 1, c: [1, 0.85, 0.4] });
+      }
     }
+    if (hitAny) {
+      shotsHit++;
+      if (anyHead) headshotHits++;
+      hitmark(anyHead);
+      sndHit(anyHead);
+    }
+    for (const [e, acc] of dmgAcc) {
+      if (e.dead) continue;
+      e.hp -= acc.dmg;
+      e.flash = 1;
+      if (e.hp <= 0) killEnemy(e, acc.end);
+      else popup(acc.end, '-' + acc.dmg, acc.head);
+    }
+  }
+
+  function enemyShoot(e, s, ux, uz, dist) {
+    e.muzzle = 1;
+    const from = [e.x + ux * 0.4, 1.4 * (s.scale || 1), e.z + uz * 0.4];
+    const hitChance = Math.max(0.1, 0.45 - dist * 0.014);
+    if (Math.random() < hitChance) {
+      tracers.push({ a: from, b: [player.x, 1.3, player.z], life: 1, c: [1, 0.4, 0.25] });
+      damagePlayer(s.dmg + Math.floor(wave / 2), e.x, e.z);
+    } else {
+      const to = [player.x + rand(-1.5,1.5), rand(0.4,2.4), player.z + rand(-1.5,1.5)];
+      tracers.push({ a: from, b: to, life: 1, c: [1, 0.4, 0.25] });
+    }
+    sndEnemy(dist);
   }
 
   function killEnemy(e, at) {
@@ -650,12 +782,24 @@ void main() {
     const pts = s.score * combo;
     score += pts;
     kills++;
+    streak++;
     e.dead = true;
     corpses.push({ x: e.x, z: e.z, yaw: e.yaw, type: e.type, t: 0 });
-    popup(at || [e.x, 1.4, e.z], '+' + pts + (combo > 1 ? ' x' + combo : ''), false);
-    burst([e.x, 1.1, e.z], s.color, 12, 3);
+    popup(at || [e.x, 1.4 * (s.scale || 1), e.z], '+' + pts + (combo > 1 ? ' x' + combo : ''), false);
+    burst([e.x, 1.1 * (s.scale || 1), e.z], s.color, s.boss ? 30 : 12, s.boss ? 5 : 3);
     sndKill();
     if (combo >= 3) banner('x' + combo + ' KOMBO!');
+    if (e.type === 'boss') { banner('BOSS DÜŞTÜ! +' + pts); score += 500; }
+    if (elapsed - lastKillTime < 2.2) {
+      multikill++;
+      if (multikill === 2) announce('ÇİFT ÖLDÜRME');
+      else if (multikill === 3) announce('ÜÇLÜ ÖLDÜRME!');
+      else if (multikill >= 4) announce('ACIMASIZ! x' + multikill);
+    } else multikill = 1;
+    lastKillTime = elapsed;
+    if (streak === 5) announce('SERİ: 5 KILL');
+    else if (streak === 10) announce('EFSANE: 10 KILL!');
+    else if (streak === 15) announce('ÖLÜMSÜZ: 15 KILL!!');
     if (Math.random() < 0.35) {
       pickups.push({
         x: e.x, z: e.z,
@@ -681,11 +825,16 @@ void main() {
       dead = true;
       playing = false;
       stopMusic();
+      let newRec = false;
+      if (score > bestScore) { bestScore = score; newRec = true; try { localStorage.setItem('codfps_best', bestScore); } catch (e) {} }
       ui.statScore.textContent = score;
       ui.statKills.textContent = kills;
       ui.statWave.textContent = wave;
       ui.statHead.textContent = headshotHits;
       ui.statAcc.textContent = shotsFired > 0 ? Math.round(shotsHit / shotsFired * 100) + '%' : '0%';
+      ui.bestScore.textContent = bestScore;
+      ui.newRec.hidden = !newRec;
+      ui.bossbar.classList.remove('on');
       ui.death.hidden = false;
       if (document.pointerLockElement) document.exitPointerLock();
     }
@@ -693,9 +842,16 @@ void main() {
 
   function waveComposition(n) {
     const q = [];
-    for (let i = 0; i < 3 + n; i++) q.push('grunt');
-    if (n >= 2) for (let i = 0; i < n - 1; i++) q.push('rusher');
-    if (n >= 4) for (let i = 0; i < Math.floor((n - 2) / 2); i++) q.push('heavy');
+    if (n % 5 === 0) {
+      q.push('boss');
+      for (let i = 0; i < 2 + Math.floor(n / 5); i++) q.push('grunt');
+      for (let i = 0; i < Math.floor(n / 5) + 1; i++) q.push('rusher');
+      if (n >= 10) q.push('heavy');
+    } else {
+      for (let i = 0; i < 3 + n; i++) q.push('grunt');
+      if (n >= 2) for (let i = 0; i < n - 1; i++) q.push('rusher');
+      if (n >= 4) for (let i = 0; i < Math.floor((n - 2) / 2); i++) q.push('heavy');
+    }
     for (let i = q.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [q[i], q[j]] = [q[j], q[i]];
@@ -714,12 +870,16 @@ void main() {
       if (dx*dx + dz*dz > 144) break;
     }
     const s = SPEC[type];
+    const hpMul = s.boss ? 1 + (Math.floor(wave / 5) - 1) * 0.35 : 1 + (wave - 1) * 0.12;
     enemies.push({
       type, x, z,
-      hp: s.hp * (1 + (wave - 1) * 0.12),
-      maxHp: s.hp * (1 + (wave - 1) * 0.12),
+      hp: s.hp * hpMul,
+      maxHp: s.hp * hpMul,
       nextShot: elapsed + rand(1, 2.5),
+      nextBurst: 0,
+      burst: 0,
       nextMelee: 0,
+      muzzle: 0,
       flash: 0, seed: Math.random() * 10, phase: Math.random() * 6,
       yaw: 0, dead: false,
     });
@@ -729,19 +889,24 @@ void main() {
     wave++;
     spawnQueue = waveComposition(wave);
     spawnTimer = 0.3;
-    banner('DALGA ' + wave);
+    if (wave % 5 === 0) banner('⚠ DALGA ' + wave + ' — BOSS!');
+    else banner('DALGA ' + wave);
   }
 
   function resetGame() {
     Object.assign(player, {
       x: 0, z: 10, vx: 0, vz: 0, yaw: Math.PI, pitch: 0,
-      hp: 100, ammo: 30, reserve: 90, reloading: 0, lastDamage: -99, bobPhase: 0,
+      hp: 100, weapon: 'rifle', grenades: 2,
+      reloading: 0, lastDamage: -99, bobPhase: 0,
     });
+    arsenal = newArsenal();
     enemies = [];
     corpses = [];
     tracers = [];
     particles = [];
     pickups = [];
+    grenadesArr = [];
+    explosions = [];
     wave = 0; score = 0; kills = 0;
     shotsFired = 0; shotsHit = 0; headshotHits = 0;
     spawnQueue = []; spawnTimer = 0; resting = false; waveRest = 0.5;
@@ -749,8 +914,15 @@ void main() {
     fireCooldown = 0; flash = 0; recoil = 0; recoilAccum = 0; shake = 0;
     fovCur = 75;
     combo = 0; comboTimer = 0;
+    multikill = 0; lastKillTime = -99; streak = 0;
     elapsed = 0; dead = false;
+    paused = false;
     ui.dmgdir.style.opacity = 0;
+    ui.nadeCt.textContent = player.grenades;
+    ui.newRec.hidden = true;
+    updateWeaponBar();
+    lastAmmoTxt = '';
+    lastHp = -1;
   }
 
   function update(dt) {
@@ -797,10 +969,11 @@ void main() {
       player.reloading -= dt;
       if (player.reloading <= 0) {
         player.reloading = 0;
-        const need = player.magSize - player.ammo;
-        const take = Math.min(need, player.reserve);
-        player.ammo += take;
-        player.reserve -= take;
+        const a = arsenal[player.weapon];
+        const need = wpn().mag - a.ammo;
+        const take = Math.min(need, a.res);
+        a.ammo += take;
+        a.res -= take;
         playTone(900, 0.05, 0.2, 'square');
       }
     }
@@ -817,18 +990,24 @@ void main() {
     for (const e of enemies) {
       if (e.dead) continue;
       e.flash = Math.max(0, e.flash - dt * 6);
+      e.muzzle = Math.max(0, e.muzzle - dt * 7);
       const dx = player.x - e.x, dz = player.z - e.z;
       const dist = Math.hypot(dx, dz) || 1;
       const ux = dx / dist, uz = dz / dist;
       e.yaw = Math.atan2(dx, dz);
       const s = SPEC[e.type];
-      const spdE = Math.min(5, (s.spd + wave * 0.05));
+      const spdE = Math.min(5.5, (s.spd + wave * 0.05));
       let mx = 0, mz = 0;
-      const keepDist = s.melee ? 0.8 : 9;
+      const keepDist = s.melee ? 0.8 : s.boss ? 11 : 9;
       if (dist > keepDist) { mx = ux * spdE; mz = uz * spdE; }
       else if (!s.melee) {
         const strafe = Math.sin(elapsed * 1.3 + e.seed) * 1.4;
         mx = -uz * strafe; mz = ux * strafe;
+      }
+      if (s.melee && dist > 3) {
+        const zig = Math.sin(elapsed * 3.2 + e.seed) * 0.45;
+        mx += -uz * spdE * zig;
+        mz += ux * spdE * zig;
       }
       for (const o of enemies) {
         if (o === e || o.dead) continue;
@@ -847,21 +1026,40 @@ void main() {
         damagePlayer(s.dmg + Math.floor(wave / 3), e.x, e.z);
         player.vx += ux * 5;
         player.vz += uz * 5;
-      } else if (s.shoot && dist < 26 && elapsed >= e.nextShot) {
-        e.nextShot = elapsed + rand(1.4, 3.0);
-        const from = [e.x + ux * 0.4, 1.4, e.z + uz * 0.4];
-        const hitChance = Math.max(0.1, 0.45 - dist * 0.014);
-        if (Math.random() < hitChance) {
-          tracers.push({ a: from, b: [player.x, 1.3, player.z], life: 1, c: [1, 0.4, 0.25] });
-          damagePlayer(s.dmg + Math.floor(wave / 2), e.x, e.z);
-        } else {
-          const to = [player.x + rand(-1.5,1.5), rand(0.4,2.4), player.z + rand(-1.5,1.5)];
-          tracers.push({ a: from, b: to, life: 1, c: [1, 0.4, 0.25] });
+      } else if (s.shoot && dist < 26) {
+        if (e.burst > 0) {
+          if (elapsed >= e.nextBurst) {
+            e.burst--;
+            e.nextBurst = elapsed + 0.16;
+            enemyShoot(e, s, ux, uz, dist);
+          }
+        } else if (elapsed >= e.nextShot) {
+          e.burst = s.burst;
+          e.nextShot = elapsed + rand(1.8, 3.2);
+          e.nextBurst = elapsed;
         }
-        sndEnemy(dist);
       }
     }
     enemies = enemies.filter(e => !e.dead);
+
+    for (const g of grenadesArr) {
+      g.fuse -= dt;
+      g.vy -= 22 * dt;
+      let gnx = g.x + g.vx * dt, gnz = g.z + g.vz * dt;
+      g.y += g.vy * dt;
+      if (g.y < 0.12) { g.y = 0.12; g.vy = -g.vy * 0.35; g.vx *= 0.65; g.vz *= 0.65; }
+      const glim = ARENA - 0.5;
+      if (gnx < -glim || gnx > glim) { g.vx *= -0.5; gnx = clamp(gnx, -glim, glim); }
+      if (gnz < -glim || gnz > glim) { g.vz *= -0.5; gnz = clamp(gnz, -glim, glim); }
+      [gnx, gnz] = collideCircle(gnx, gnz, 0.15);
+      g.x = gnx; g.z = gnz;
+      g.spin += dt * 9;
+      if (g.fuse <= 0) { g.dead = true; explode(g.x, g.y, g.z); }
+    }
+    grenadesArr = grenadesArr.filter(g => !g.dead);
+
+    for (const bo of explosions) bo.t += dt;
+    explosions = explosions.filter(bo => bo.t < 0.55);
 
     for (const t of tracers) t.life -= dt * 6;
     tracers = tracers.filter(t => t.life > 0);
@@ -882,7 +1080,8 @@ void main() {
           player.hp = Math.min(100, player.hp + 40);
           popup([pk.x, 1.2, pk.z], '+40 CAN', false);
         } else {
-          player.reserve += 45;
+          const a2 = arsenal[player.weapon];
+          a2.res += 45;
           popup([pk.x, 1.2, pk.z], '+45 CEPHANE', false);
         }
         sndPickup();
@@ -908,6 +1107,10 @@ void main() {
         if (wave > 0) {
           banner('DALGA TEMİZLENDİ  +' + wave * 100);
           score += wave * 100;
+          if (player.grenades < 3) {
+            player.grenades++;
+            ui.nadeCt.textContent = player.grenades;
+          }
         }
       } else {
         waveRest -= dt;
@@ -935,13 +1138,23 @@ void main() {
     if (kills !== lastKills) { lastKills = kills; ui.kills.textContent = kills; }
     const ec = enemies.length + spawnQueue.length;
     if (ec !== lastEcount) { lastEcount = ec; ui.ecount.textContent = ec; }
-    const at = player.reloading > 0 ? 'DOLDURULUYOR…' : player.ammo + ' / ' + player.reserve;
+    const at = player.reloading > 0 ? 'DOLDURULUYOR…' : arsenal[player.weapon].ammo + ' / ' + arsenal[player.weapon].res;
     if (at !== lastAmmoTxt) {
       lastAmmoTxt = at;
       ui.ammo.textContent = at;
-      ui.ammo.classList.toggle('low', player.reloading <= 0 && player.ammo <= 6);
+      ui.ammo.classList.toggle('low', player.reloading <= 0 && arsenal[player.weapon].ammo <= 6);
       ui.ammo.classList.toggle('reloading', player.reloading > 0);
     }
+
+    const boss = enemies.find(e => e.type === 'boss' && !e.dead);
+    if (boss) {
+      ui.bossbar.classList.add('on');
+      ui.bossfill.style.width = clamp(boss.hp / boss.maxHp * 100, 0, 100) + '%';
+    } else {
+      ui.bossbar.classList.remove('on');
+    }
+
+    drawMinimap();
   }
 
   function drawMesh(mesh, model, color, grid, fl, sky) {
@@ -964,6 +1177,8 @@ void main() {
     const body = [s.color[0] + fl, s.color[1] + fl * 0.3, s.color[2] + fl * 0.3];
     let base = mat4Mul(mat4Trans(x, -(sink || 0), z), mat4RotY(yaw));
     if (fall) base = mat4Mul(base, mat4RotX(-fall));
+    const k = s.scale || 1;
+    if (k !== 1) base = mat4Mul(base, mat4Scale(k, k, k));
     const sw = Math.sin(phase) * 0.14;
     const dark = [0.16, 0.16, 0.19];
     part(base, -0.16, 0.4, sw, 0.2, 0.8, 0.22, dark);
@@ -975,6 +1190,11 @@ void main() {
     part(base, -0.42, 1.2, -sw * 0.6, 0.14, 0.55, 0.16, body);
     part(base, 0.42, 1.2, sw * 0.6, 0.14, 0.55, 0.16, body);
     part(base, 0.3, 1.25, 0.35, 0.1, 0.1, 0.6, [0.1, 0.1, 0.12]);
+    if (s.boss) {
+      part(base, -0.46, 1.52, 0, 0.22, 0.22, 0.34, [0.28, 0.26, 0.34]);
+      part(base, 0.46, 1.52, 0, 0.22, 0.22, 0.34, [0.28, 0.26, 0.34]);
+      part(base, 0, 1.86, 0, 0.14, 0.1, 0.14, [1, 0.15, 0.1]);
+    }
   }
 
   function drawGun(f, r, u) {
@@ -993,15 +1213,73 @@ void main() {
     const base = mat4Mul(mat4Trans(gp[0], gp[1], gp[2]), mat4RotY(player.yaw));
     const dark = [0.38, 0.4, 0.46];
     const grip = [0.5, 0.4, 0.3];
-    part(base, 0, 0, 0.05, 0.07, 0.1, 0.34, dark);
-    part(base, 0, -0.01, 0.3, 0.045, 0.045, 0.3, [0.28, 0.29, 0.34]);
-    part(base, 0, -0.11, -0.02, 0.05, 0.15, 0.08, grip);
-    part(base, 0, 0.08, 0.02, 0.03, 0.04, 0.1, [0.55, 0.58, 0.65]);
-    part(base, 0, 0.015, -0.16, 0.06, 0.07, 0.1, grip);
+    if (player.weapon === 'shotgun') {
+      part(base, 0, 0, 0.05, 0.09, 0.11, 0.4, [0.42, 0.32, 0.24]);
+      part(base, 0, 0.02, 0.36, 0.05, 0.05, 0.34, [0.3, 0.31, 0.36]);
+      part(base, 0, -0.06, 0.3, 0.07, 0.07, 0.18, [0.36, 0.27, 0.19]);
+      part(base, 0, -0.11, -0.06, 0.05, 0.15, 0.1, [0.42, 0.32, 0.24]);
+    } else if (player.weapon === 'smg') {
+      part(base, 0, 0, 0.02, 0.075, 0.11, 0.24, dark);
+      part(base, 0, 0.01, 0.2, 0.04, 0.04, 0.16, [0.28, 0.29, 0.34]);
+      part(base, 0, -0.13, 0.04, 0.05, 0.18, 0.06, [0.24, 0.25, 0.3]);
+      part(base, 0, -0.11, -0.04, 0.05, 0.14, 0.07, grip);
+      part(base, 0, 0.08, 0, 0.03, 0.035, 0.08, [0.55, 0.58, 0.65]);
+    } else {
+      part(base, 0, 0, 0.05, 0.07, 0.1, 0.34, dark);
+      part(base, 0, -0.01, 0.3, 0.045, 0.045, 0.3, [0.28, 0.29, 0.34]);
+      part(base, 0, -0.11, -0.02, 0.05, 0.15, 0.08, grip);
+      part(base, 0, 0.08, 0.02, 0.03, 0.04, 0.1, [0.55, 0.58, 0.65]);
+      part(base, 0, 0.015, -0.16, 0.06, 0.07, 0.1, grip);
+    }
     if (flash > 0.05) {
       const s = 0.16 * flash;
       part(base, 0, 0, 0.5 + 0.1 * flash, s, s, s * 1.6, [1, 0.8, 0.3]);
     }
+  }
+
+  const mmx = ui.minimap.getContext('2d');
+  function drawMinimap() {
+    const S = ui.minimap.width;
+    mmx.clearRect(0, 0, S, S);
+    mmx.save();
+    mmx.beginPath();
+    mmx.arc(S / 2, S / 2, S / 2 - 1, 0, Math.PI * 2);
+    mmx.clip();
+    mmx.fillStyle = 'rgba(8, 12, 10, 0.68)';
+    mmx.fillRect(0, 0, S, S);
+    const scale = (S / 2 - 6) / 32;
+    mmx.translate(S / 2, S / 2);
+    mmx.rotate(-player.yaw);
+    mmx.fillStyle = 'rgba(130, 140, 160, 0.5)';
+    for (const c of crates) {
+      mmx.fillRect((c.x - player.x) * scale - c.s * scale / 2, (c.z - player.z) * scale - c.s * scale / 2, c.s * scale, c.s * scale);
+    }
+    for (const pk of pickups) {
+      mmx.fillStyle = pk.kind === 'med' ? '#35d07f' : '#ffd24a';
+      mmx.fillRect((pk.x - player.x) * scale - 2, (pk.z - player.z) * scale - 2, 4, 4);
+    }
+    for (const g of grenadesArr) {
+      mmx.fillStyle = '#7de07a';
+      mmx.fillRect((g.x - player.x) * scale - 2, (g.z - player.z) * scale - 2, 4, 4);
+    }
+    for (const e of enemies) {
+      if (e.dead) continue;
+      mmx.fillStyle = e.type === 'boss' ? '#ff2020' : SPEC[e.type].melee ? '#ff9a3d' : '#ff5252';
+      mmx.beginPath();
+      mmx.arc((e.x - player.x) * scale, (e.z - player.z) * scale, e.type === 'boss' ? 5 : 3, 0, Math.PI * 2);
+      mmx.fill();
+    }
+    mmx.restore();
+    mmx.save();
+    mmx.translate(S / 2, S / 2);
+    mmx.fillStyle = '#e8f4ff';
+    mmx.beginPath();
+    mmx.moveTo(0, -5);
+    mmx.lineTo(4, 4);
+    mmx.lineTo(-4, 4);
+    mmx.closePath();
+    mmx.fill();
+    mmx.restore();
   }
 
   function fxQuad(c, rd, ud, w, h, color, soft) {
@@ -1085,6 +1363,13 @@ void main() {
       drawRig(c.type, c.x, c.z, c.yaw, 0, 0, Math.min(1, c.t) * 1.45, Math.min(1, c.t) * 0.4);
     }
 
+    for (const g of grenadesArr) {
+      const base = mat4Mul(mat4Trans(g.x, g.y, g.z), mat4RotY(g.spin));
+      const blink = g.fuse < 0.8 && Math.sin(g.fuse * 30) > 0 ? 1 : 0;
+      part(base, 0, 0, 0, 0.16, 0.2, 0.16, [0.18, 0.3, 0.16 + blink * 0.5]);
+      part(base, 0, 0.12, 0, 0.05, 0.06, 0.05, [0.8, 0.8, 0.85]);
+    }
+
     gl.clear(gl.DEPTH_BUFFER_BIT);
     drawGun(f, r, u);
 
@@ -1124,6 +1409,21 @@ void main() {
 
     for (const p of particles) {
       fxQuad(p.p, r, u, p.size, p.size, [p.c[0], p.c[1], p.c[2], Math.min(1, p.life)], 1);
+    }
+
+    for (const bo of explosions) {
+      const k = bo.t / 0.55;
+      const sz = 2 + k * 14;
+      fxQuad([bo.x, 0.08, bo.z], [1, 0, 0], [0, 0, 1], sz, sz, [1, 0.55, 0.15, (1 - k) * 0.85], 1);
+      if (k < 0.35) {
+        fxQuad([bo.x, 1.2, bo.z], r, u, 5 - k * 8, 5 - k * 8, [1, 0.7, 0.3, (0.35 - k) * 2], 1);
+      }
+    }
+
+    for (const e of enemies) {
+      if (e.dead || e.muzzle <= 0.05) continue;
+      const k2 = SPEC[e.type].scale || 1;
+      fxQuad([e.x + Math.sin(e.yaw) * 0.55 * k2, 1.25 * k2, e.z + Math.cos(e.yaw) * 0.55 * k2], r, u, 0.5 * k2, 0.5 * k2, [1, 0.8, 0.35, e.muzzle * 0.9], 1);
     }
 
     gl.depthMask(true);
@@ -1196,7 +1496,7 @@ void main() {
   });
   zoneR.addEventListener('pointermove', e => {
     if (e.pointerId !== lookId) return;
-    const sens = 0.005 * (fovCur / 75);
+    const sens = 0.005 * sensMul * (fovCur / 75);
     player.yaw += (e.clientX - lookLX) * sens;
     player.pitch = clamp(player.pitch - (e.clientY - lookLY) * sens, -1.45, 1.45);
     lookLX = e.clientX; lookLY = e.clientY;
@@ -1220,6 +1520,40 @@ void main() {
     $('btnAds').classList.toggle('held', ads);
   });
 
+  $('btnNade').addEventListener('pointerdown', e => { e.preventDefault(); throwNade(); });
+  $('btnW1').addEventListener('click', () => switchWeapon('rifle'));
+  $('btnW2').addEventListener('click', () => switchWeapon('shotgun'));
+  $('btnW3').addEventListener('click', () => switchWeapon('smg'));
+
+  function setPause(v) {
+    if (!playing || dead) return;
+    paused = v;
+    ui.pause.hidden = !v;
+    if (v && document.pointerLockElement) document.exitPointerLock();
+  }
+  function toMenu() {
+    paused = false;
+    playing = false;
+    stopMusic();
+    ui.pause.hidden = true;
+    ui.death.hidden = true;
+    if (bestScore > 0) {
+      ui.menuBest.hidden = false;
+      ui.menuBest.textContent = 'REKOR: ' + bestScore;
+    }
+    ui.overlay.hidden = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+  $('btnPause').addEventListener('click', () => setPause(true));
+  $('btnResume').addEventListener('click', () => setPause(false));
+  $('btnQuit').addEventListener('click', toMenu);
+  const sensSlider = $('sensSlider');
+  sensSlider.value = Math.round(sensMul * 100);
+  sensSlider.addEventListener('input', () => {
+    sensMul = sensSlider.value / 100;
+    try { localStorage.setItem('codfps_sens', sensMul); } catch (e) {}
+  });
+
   $('btnMute').addEventListener('click', () => {
     muted = !muted;
     if (master) master.gain.value = muted ? 0 : 0.35;
@@ -1232,7 +1566,7 @@ void main() {
     });
     document.addEventListener('mousemove', e => {
       if (document.pointerLockElement !== canvas) return;
-      const sens = 0.0022 * (fovCur / 75);
+      const sens = 0.0022 * sensMul * (fovCur / 75);
       player.yaw += e.movementX * sens;
       player.pitch = clamp(player.pitch - e.movementY * sens, -1.45, 1.45);
     });
@@ -1245,12 +1579,24 @@ void main() {
       if (e.button === 0) firing = false;
       if (e.button === 2) ads = false;
     });
+    canvas.addEventListener('wheel', e => {
+      if (!playing || paused) return;
+      e.preventDefault();
+      const order = ['rifle', 'shotgun', 'smg'];
+      const i = order.indexOf(player.weapon);
+      switchWeapon(order[(i + (e.deltaY > 0 ? 1 : order.length - 1)) % order.length]);
+    }, { passive: false });
   }
   document.addEventListener('keydown', e => {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     keys[e.code] = true;
     if (e.code === 'KeyR') startReload();
     if (e.code === 'Space' && playing) firing = true;
+    if (e.code === 'Digit1') switchWeapon('rifle');
+    if (e.code === 'Digit2') switchWeapon('shotgun');
+    if (e.code === 'Digit3') switchWeapon('smg');
+    if (e.code === 'KeyG') throwNade();
+    if (e.code === 'Escape') setPause(!paused);
   });
   document.addEventListener('keyup', e => {
     keys[e.code] = false;
@@ -1266,7 +1612,9 @@ void main() {
     resetGame();
     ui.overlay.hidden = true;
     ui.death.hidden = true;
+    ui.pause.hidden = true;
     playing = true;
+    paused = false;
     startMusic();
     if (IS_TOUCH && document.documentElement.requestFullscreen) {
       document.documentElement.requestFullscreen().catch(() => {});
@@ -1274,12 +1622,16 @@ void main() {
   }
   $('btnStart').addEventListener('click', begin);
   $('btnRetry').addEventListener('click', begin);
+  if (bestScore > 0) {
+    ui.menuBest.hidden = false;
+    ui.menuBest.textContent = 'REKOR: ' + bestScore;
+  }
 
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    if (playing) update(dt);
+    if (playing && !paused) update(dt);
     render();
     requestAnimationFrame(frame);
   }

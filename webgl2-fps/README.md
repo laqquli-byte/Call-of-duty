@@ -1,4 +1,4 @@
-# COD Web FPS — WebGL2 Mobil FPS (v3)
+# COD Web FPS — WebGL2 Mobil FPS (v4)
 
 Tarayıcıda çalışan, **sıfır bağımlılıklı** (vanilla WebGL2, GLSL ES 3.0) mobil uyumlu FPS oyunu. React/Three.js olan `src/` klasörüne dokunmaz, tamamen bağımsızdır.
 
@@ -16,8 +16,8 @@ python3 -m http.server 8080
 
 | | |
 |---|---|
-| ![Sahne](screenshots/action1.png) | ![Çatışma](screenshots/action3.png) |
-| ![Mobil](screenshots/mobile-game.png) | ![Menü](screenshots/mobile-menu.png) |
+| ![Sahne](screenshots/action1.png) | ![Bomba](screenshots/nade.png) |
+| ![Mobil](screenshots/mobile-game.png) | ![Duraklat](screenshots/pause.png) |
 
 ## Kontroller
 
@@ -27,30 +27,41 @@ python3 -m http.server 8080
 | Bakış | Ekranı sürükle | Fare (pointer lock) / Ok tuşları |
 | Ateş | ATEŞ (basılı tut) | Sol tık / Space |
 | Dürbün | NİŞAN | Sağ tık |
+| Silah değiştir | Alttaki 3 buton | 1 / 2 / 3 / tekerlek |
+| El bombası | 💣 butonu | G |
 | Şarjör | ŞARJÖR | R |
+| Duraklat | ⏸ butonu | Esc |
 | Ses | 🔊 butonu | — |
 
 ## Özellikler
 
+### Silahlar
+- **1 · TÜFEK** — dengeli otomatik, 30/90, kafa 90 / vücut 34
+- **2 · POMPALI** — 8 saçma, yakın mesafede yıkıcı, 6/30
+- **3 · HAFİ** — yüksek atış hızı, geniş şarjör, 40/160
+- Her silahın kendi modeli, geri tepmesi, yayılması ve sesi
+
 ### Görsel motor
 - FBO post-processing zinciri: film greni, vinyet, kromatik sapma, tonemap, hasar kırmızısı kenar efekti
-- Gün batımı gökyüzü kubbesi + güneş diski + yıldızlar (shader tabanlı)
+- Gün batımı gökyüzü kubbesi + güneş + yıldızlar (shader tabanlı)
 - Blob gölgeler, prosedürel doku gürültüsü, sis
-- Parçalı el silahı modeli (vizör, gövde, şarjör), recoil animasyonu
+- Parçalı el silahı modelleri + recoil animasyonu
 
 ### Oynanış
-- 3 düşman tipi: Grunt (dengeli), Rusher (hızlı, yakın dövüş), Heavy (tank) — yürüyen insansı rig'ler + billboard sağlık barları
-- Ölüm animasyonu (düşme + batma)
-- Hitscan atış: kafa 90 / vücut 34 hasar, geri tepme deseni, ADS (FOV 75→52), koşu (FOV 82)
-- Mobil nişan yardımı
-- Kombo çarpanı x2–x5, hasar sayı pop-up'ları
-- Toplanabilirler: +40 CAN, +45 CEPHANE
-- Şarjör 30 / rezerv 90, şarjör değiştirme animasyonu
+- 3 düşman tipi + **BOSS** (her 5. dalga, özel sağlık barı, omuz zırhlı büyük model)
+- Düşman yapay zekası: strafe, burst ateş, namlu alevi telegrafı, rusher zigzag
+- Ölüm animasyonu, billboard sağlık barları
+- Hitscan: kafa/vücut hasarı, geri tepme deseni, ADS (FOV 75→52), koşu (FOV 82)
+- **El bombası**: yay fizik, sekme, 7 birim patlama alanı, genişleyen halka efekti
+- Mobil nişan yardımı, kombo x2–x5, çoklu ölüm duyuruları (ÇİFT/ÜÇLÜ/ACIMASIZ)
+- Toplanabilirler (+40 CAN / +45 CEPHANE), her dalga sonunda +1 bomba
 - Hasar yönü göstergesi + ekran sarsıntısı + nabız efekti
-- Ölüm ekranında istatistikler: skor, kill, dalga, isabet %, kafa vuruşu %
+- **Minimap**: düşman radarı, sandıklar, toplanabilirler
+- **Duraklatma menüsü** + hassasiyet ayarı (kaydedilir)
+- Ölüm ekranı istatistikleri + **kalıcı yüksek skor** (localStorage)
 
 ### Ses
-- WebAudio ile prosedürel sfx (ateş, hitmarker, düşman, toplama)
+- WebAudio ile prosedürel sfx — silah başına farklı ateş sesi, patlama, reload
 - Prosedürel drone müzik + ritim sequencer
 
 ## Dosyalar
