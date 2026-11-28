@@ -15,6 +15,7 @@
   if (IS_TOUCH) document.body.classList.add('touch');
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const rand = (a, b) => a + Math.random() * (b - a);
 
   function compile(type, src) {
     const s = gl.createShader(type);
@@ -31,6 +32,8 @@
     const p = gl.createProgram();
     gl.attachShader(p, compile(gl.VERTEX_SHADER, vsSrc));
     gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.bindAttribLocation(p, 0, 'aPos');
+    gl.bindAttribLocation(p, 1, 'aNormal');
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
       console.error(gl.getProgramInfoLog(p));
@@ -71,12 +74,15 @@ void main() {
   vec3 N = normalize(vNormal);
   vec3 L = normalize(vec3(0.4, 1.0, 0.3));
   float diff = max(dot(N, L), 0.0);
-  vec3 col = uColor * (0.45 + 0.55 * diff);
+  vec3 col = uColor * (0.5 + 0.5 * diff);
   if (uGrid > 0.5) {
+    vec2 chk = floor(vWorld.xz * 0.5);
+    float checker = mod(chk.x + chk.y, 2.0);
+    col *= 0.88 + checker * 0.24;
     vec2 gp = vWorld.xz * 0.5;
     vec2 g = abs(fract(gp) - 0.5) / max(fwidth(gp), vec2(1e-4));
     float line = 1.0 - min(min(g.x, g.y), 1.0);
-    col = mix(col, vec3(0.15, 0.55, 0.5), line * 0.5);
+    col = mix(col, vec3(0.15, 0.55, 0.5), line * 0.45);
   }
   col += uFlash * vec3(0.10, 0.08, 0.03);
   float d = distance(vWorld, uCamPos);
@@ -85,19 +91,19 @@ void main() {
   o = vec4(mix(col, vec3(0.07, 0.08, 0.12), fog), 1.0);
 }`;
 
-  const lineVS = `#version 300 es
+  const effectVS = `#version 300 es
 in vec3 aPos;
 uniform mat4 uProj, uView;
 void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); }`;
 
-  const lineFS = `#version 300 es
+  const effectFS = `#version 300 es
 precision highp float;
 uniform vec4 uColor;
 out vec4 o;
 void main() { o = uColor; }`;
 
   const scene = program(sceneVS, sceneFS);
-  const line = program(lineVS, lineFS);
+  const effect = program(effectVS, effectFS);
 
   function mat4Ident() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
   function mat4Mul(a, b) {
@@ -118,6 +124,10 @@ void main() { o = uColor; }`;
   function mat4RotY(a) {
     const c = Math.cos(a), s = Math.sin(a);
     return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
+  }
+  function mat4RotX(a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]);
   }
 
   function viewMatrix(eye, r, u, f) {
@@ -185,10 +195,10 @@ void main() { o = uColor; }`;
     [0,1,2, 0,2,3]
   );
 
-  const lineVao = gl.createVertexArray();
-  gl.bindVertexArray(lineVao);
-  const lineVbo = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
+  const fxVao = gl.createVertexArray();
+  gl.bindVertexArray(fxVao);
+  const fxVbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, fxVbo);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
   gl.bindVertexArray(null);
@@ -207,6 +217,8 @@ void main() { o = uColor; }`;
     { x: 18,  z: 20,  s: 2.0, h: 3.0 },
     { x: -14, z: -24, s: 2.4, h: 2.2 },
     { x: 26,  z: -18, s: 2.0, h: 2.4 },
+    { x: -8,  z: -6,  s: 1.6, h: 4.2 },
+    { x: 12,  z: 16,  s: 1.6, h: 4.2 },
   ];
 
   function collideCircle(px, pz, r) {
@@ -228,17 +240,26 @@ void main() { o = uColor; }`;
     return [px, pz];
   }
 
+  const SPEC = {
+    grunt:  { hp: 100, spd: 2.2, score: 100, dmg: 6,  shoot: true,  melee: false, hitR: 0.55, headR: 0.3,  color: [0.85, 0.2, 0.18], head: [0.95, 0.3, 0.26] },
+    rusher: { hp: 60,  spd: 4.4, score: 150, dmg: 12, shoot: false, melee: true,  hitR: 0.45, headR: 0.26, color: [0.95, 0.55, 0.1], head: [1.0, 0.65, 0.2]  },
+    heavy:  { hp: 280, spd: 1.5, score: 250, dmg: 11, shoot: true,  melee: false, hitR: 0.7,  headR: 0.34, color: [0.45, 0.3, 0.9],  head: [0.6, 0.45, 1.0]  },
+  };
+
   const player = {
     x: 0, z: 10, vx: 0, vz: 0,
     yaw: Math.PI, pitch: 0,
-    hp: 100, ammo: 30, magSize: 30,
+    hp: 100, ammo: 30, magSize: 30, reserve: 90,
     reloading: 0, lastDamage: -99, bobPhase: 0,
   };
   let enemies = [];
   let tracers = [];
+  let particles = [];
+  let pickups = [];
   let wave = 0, score = 0, kills = 0;
-  let toSpawn = 0, spawnTimer = 0, resting = false, waveRest = 0;
-  let firing = false, fireCooldown = 0, flash = 0, recoil = 0;
+  let spawnQueue = [], spawnTimer = 0, resting = false, waveRest = 0;
+  let firing = false, fireCooldown = 0, flash = 0, recoil = 0, shake = 0;
+  let combo = 0, comboTimer = 0;
   let elapsed = 0, playing = false, dead = false;
   const keys = {};
   const joy = { id: null, x: 0, y: 0, ox: 0, oy: 0 };
@@ -246,12 +267,14 @@ void main() { o = uColor; }`;
 
   const ui = {
     healthbar: $('healthbar'), score: $('score'), kills: $('kills'), wave: $('wave'),
-    ammo: $('ammo'), banner: $('banner'), vignette: $('vignette'),
-    hitmarker: $('hitmarker'), overlay: $('overlay'), death: $('death'),
-    joyBase: $('joyBase'), joyKnob: $('joyKnob'), btnFire: $('btnFire'),
+    ecount: $('ecount'), ammo: $('ammo'), reserve: $('reserve'), banner: $('banner'),
+    vignette: $('vignette'), hitmarker: $('hitmarker'), overlay: $('overlay'),
+    death: $('death'), joyBase: $('joyBase'), joyKnob: $('joyKnob'),
+    btnFire: $('btnFire'), dmgdir: $('dmgdir'), popups: $('popups'), combo: $('combo'),
+    crosshair: $('crosshair'),
   };
-  let lastScore = -1, lastKills = -1, lastAmmoTxt = '', lastHp = -1;
-  let hmTimer = 0;
+  let lastScore = -1, lastKills = -1, lastAmmoTxt = '', lastResTxt = '', lastHp = -1, lastEcount = -1;
+  let hmTimer = 0, chTimer = 0;
 
   function banner(text) {
     ui.banner.textContent = text;
@@ -265,6 +288,43 @@ void main() { o = uColor; }`;
     clearTimeout(hmTimer);
     hmTimer = setTimeout(() => ui.hitmarker.classList.remove('on'), 120);
   }
+  function crosshairKick() {
+    ui.crosshair.classList.add('fire');
+    clearTimeout(chTimer);
+    chTimer = setTimeout(() => ui.crosshair.classList.remove('fire'), 90);
+  }
+
+  function project(p, view, proj) {
+    const vx = view[0]*p[0]+view[4]*p[1]+view[8]*p[2]+view[12];
+    const vy = view[1]*p[0]+view[5]*p[1]+view[9]*p[2]+view[13];
+    const vz = view[2]*p[0]+view[6]*p[1]+view[10]*p[2]+view[14];
+    const vw = view[3]*p[0]+view[7]*p[1]+view[11]*p[2]+view[15];
+    if (vw <= 0.01) return null;
+    const cx = proj[0]*vx, cy = proj[5]*vy;
+    const cz = proj[10]*vz + proj[14]*vw;
+    const cw = -vz;
+    if (cw <= 0.01 || cz / cw > 1) return null;
+    return [
+      (cx / cw * 0.5 + 0.5) * innerWidth,
+      (-cy / cw * 0.5 + 0.5) * innerHeight,
+    ];
+  }
+
+  function popup(worldPos, text, head) {
+    const { f, r, u } = camBasis();
+    const eye = [player.x, 1.7, player.z];
+    const proj = mat4Persp(75 * Math.PI / 180, innerWidth / Math.max(1, innerHeight), 0.05, 200);
+    const view = viewMatrix(eye, r, u, f);
+    const s = project(worldPos, view, proj);
+    if (!s) return;
+    const el = document.createElement('div');
+    el.className = 'popup' + (head ? ' head' : '');
+    el.textContent = text;
+    el.style.left = s[0] + 'px';
+    el.style.top = s[1] + 'px';
+    ui.popups.appendChild(el);
+    setTimeout(() => el.remove(), 800);
+  }
 
   let AC = null, master = null, noiseBuf = null;
   function initAudio() {
@@ -272,14 +332,14 @@ void main() { o = uColor; }`;
     try {
       AC = new (window.AudioContext || window.webkitAudioContext)();
       master = AC.createGain();
-      master.gain.value = 0.4;
+      master.gain.value = 0.35;
       master.connect(AC.destination);
       noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
       const d = noiseBuf.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     } catch (e) { AC = null; }
   }
-  function playNoise(vol, dur, freq) {
+  function playNoise(vol, dur, freq, delay) {
     if (!AC) return;
     const src = AC.createBufferSource();
     src.buffer = noiseBuf;
@@ -287,34 +347,46 @@ void main() { o = uColor; }`;
     f.type = 'lowpass';
     f.frequency.value = freq;
     const g = AC.createGain();
-    const t = AC.currentTime;
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(f);
-    f.connect(g);
-    g.connect(master);
-    src.start(t);
-    src.stop(t + dur + 0.05);
-  }
-  function playTone(freq, dur, vol, type, delay) {
-    if (!AC) return;
-    const o = AC.createOscillator();
-    o.type = type || 'square';
-    o.frequency.value = freq;
-    const g = AC.createGain();
     const t = AC.currentTime + (delay || 0);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g);
-    g.connect(master);
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start(t);
+    src.stop(t + dur + 0.05);
+  }
+  function playTone(freq, dur, vol, type, delay, slide) {
+    if (!AC) return;
+    const o = AC.createOscillator();
+    o.type = type || 'square';
+    const t = AC.currentTime + (delay || 0);
+    o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
+    const g = AC.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(master);
     o.start(t);
     o.stop(t + dur + 0.05);
   }
-  const sndShoot = () => { playNoise(0.5, 0.12, 1400); playTone(150, 0.08, 0.25, 'sawtooth'); };
-  const sndEnemy = d => playNoise(clamp(0.28 * (1 - d / 30), 0.03, 0.28), 0.1, 700);
-  const sndHit = head => playTone(head ? 1500 : 1100, 0.05, 0.25, 'square');
+  const sndShoot = () => {
+    playNoise(0.42, 0.09, 2400);
+    playNoise(0.25, 0.16, 500);
+    playTone(140, 0.07, 0.22, 'sawtooth', 0, 60);
+  };
+  const sndEnemy = d => playNoise(clamp(0.26 * (1 - d / 30), 0.03, 0.26), 0.1, 700);
+  const sndHit = head => {
+    playTone(head ? 1400 : 1100, 0.05, 0.22, 'square');
+    if (head) playTone(1900, 0.06, 0.18, 'square', 0.05);
+  };
+  const sndKill = () => playTone(300, 0.25, 0.22, 'sawtooth', 0, 70);
   const sndHurt = () => playTone(90, 0.2, 0.4, 'sine');
-  const sndReload = () => { playTone(700, 0.04, 0.2, 'square'); playTone(500, 0.05, 0.2, 'square', 0.9); };
+  const sndMelee = () => playNoise(0.3, 0.12, 350);
+  const sndPickup = () => { playTone(600, 0.07, 0.2, 'sine'); playTone(1200, 0.1, 0.2, 'sine', 0.07); };
+  const sndReload = () => {
+    playTone(700, 0.04, 0.18, 'square');
+    playTone(500, 0.04, 0.18, 'square', 0.5);
+    playTone(900, 0.05, 0.2, 'square', 1.1);
+  };
   const sndDry = () => playTone(500, 0.03, 0.15, 'square');
 
   function camBasis() {
@@ -328,7 +400,7 @@ void main() { o = uColor; }`;
   }
 
   function startReload() {
-    if (player.reloading > 0 || player.ammo === player.magSize) return;
+    if (player.reloading > 0 || player.ammo === player.magSize || player.reserve <= 0) return;
     player.reloading = 1.4;
     sndReload();
   }
@@ -342,20 +414,59 @@ void main() { o = uColor; }`;
     return t >= 0 ? t : -1;
   }
 
+  function burst(pos, color, n, spd) {
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        p: pos.slice(),
+        v: [rand(-1,1)*spd, rand(0.5,1.5)*spd, rand(-1,1)*spd],
+        life: 1, size: rand(0.04, 0.1), c: color,
+      });
+    }
+  }
+
   function fire() {
     if (player.reloading > 0) return;
-    if (player.ammo <= 0) { sndDry(); startReload(); return; }
+    if (player.ammo <= 0) {
+      sndDry();
+      if (player.reserve > 0) startReload();
+      return;
+    }
     player.ammo--;
     fireCooldown = 0.11;
     flash = 1;
     recoil = 1;
+    crosshairKick();
     sndShoot();
-    const { f } = camBasis();
+    let { f } = camBasis();
+
+    if (IS_TOUCH) {
+      let steer = null, bestAng = 0.075;
+      for (const e of enemies) {
+        const to = [e.x - player.x, 1.1 - 1.7, e.z - player.z];
+        const d = Math.hypot(to[0], to[1], to[2]);
+        if (d > 40) continue;
+        const dot = (to[0]*f[0] + to[1]*f[1] + to[2]*f[2]) / d;
+        const ang = Math.acos(clamp(dot, -1, 1));
+        if (ang < bestAng) { bestAng = ang; steer = to.map(v => v / d); }
+      }
+      if (steer) {
+        f = [
+          f[0] + (steer[0] - f[0]) * 0.85,
+          f[1] + (steer[1] - f[1]) * 0.85,
+          f[2] + (steer[2] - f[2]) * 0.85,
+        ];
+        const fl = Math.hypot(f[0], f[1], f[2]);
+        f = f.map(v => v / fl);
+      }
+    }
+
     const eye = [player.x, 1.7, player.z];
+    const inflate = IS_TOUCH ? 0.13 : 0;
     let best = null;
     for (const e of enemies) {
-      const tHead = raySphere(eye, f, [e.x, 1.72, e.z], 0.34);
-      const tBody = raySphere(eye, f, [e.x, 1.05, e.z], 0.72);
+      const s = SPEC[e.type];
+      const tHead = raySphere(eye, f, [e.x, 1.62, e.z], s.headR + inflate);
+      const tBody = raySphere(eye, f, [e.x, 1.0, e.z], s.hitR + inflate);
       let t = -1, head = false;
       if (tHead >= 0 && (tBody < 0 || tHead <= tBody + 0.2)) { t = tHead; head = true; }
       else if (tBody >= 0) t = tBody;
@@ -363,33 +474,61 @@ void main() { o = uColor; }`;
     }
     const { r, u } = camBasis();
     const muzzle = [
-      eye[0] + f[0]*0.5 + r[0]*0.26,
-      eye[1] + f[1]*0.5 - 0.24,
-      eye[2] + f[2]*0.5 + r[2]*0.26,
+      eye[0] + f[0]*0.55 + r[0]*0.22,
+      eye[1] + f[1]*0.55 - 0.2,
+      eye[2] + f[2]*0.55 + r[2]*0.22,
     ];
-    let end;
     if (best) {
-      end = [eye[0]+f[0]*best.t, eye[1]+f[1]*best.t, eye[2]+f[2]*best.t];
-      best.e.hp -= best.head ? 90 : 34;
+      const end = [eye[0]+f[0]*best.t, eye[1]+f[1]*best.t, eye[2]+f[2]*best.t];
+      const dmg = best.head ? 90 : 34;
+      best.e.hp -= dmg;
       best.e.flash = 1;
       hitmark(best.head);
       sndHit(best.head);
-      if (best.e.hp <= 0) {
-        score += best.head ? 150 : 100;
-        kills++;
-        best.e.dead = true;
-      }
-    } else {
-      end = [eye[0]+f[0]*50, eye[1]+f[1]*50, eye[2]+f[2]*50];
+      burst(end, best.head ? [1, 0.3, 0.2] : [1, 0.7, 0.3], 4, 2);
+      if (best.e.hp <= 0) killEnemy(best.e, end);
+      else popup(end, '-' + dmg, best.head);
     }
-    tracers.push({ a: muzzle, b: end, life: 1, c: [1, 0.85, 0.4] });
+    const missEnd = best
+      ? null
+      : [eye[0]+f[0]*60, eye[1]+f[1]*60, eye[2]+f[2]*60];
+    tracers.push({ a: muzzle, b: best ? null : missEnd, e: best ? best.e : null, t: best ? best.t : 60, life: 1, c: [1, 0.85, 0.4] });
   }
 
-  function damagePlayer(d) {
+  function killEnemy(e, at) {
+    const s = SPEC[e.type];
+    combo = comboTimer > 0 ? Math.min(5, combo + 1) : 1;
+    comboTimer = 3;
+    const pts = s.score * combo;
+    score += pts;
+    kills++;
+    e.dead = true;
+    popup(at || [e.x, 1.4, e.z], '+' + pts + (combo > 1 ? ' x' + combo : ''), false);
+    burst([e.x, 1.1, e.z], s.color, 12, 3);
+    sndKill();
+    if (combo >= 3) banner('x' + combo + ' KOMBO!');
+    if (Math.random() < 0.35) {
+      pickups.push({
+        x: e.x, z: e.z,
+        kind: player.hp < 60 || Math.random() < 0.6 ? 'med' : 'ammo',
+        seed: Math.random() * 10,
+      });
+    }
+  }
+
+  function damagePlayer(d, fromX, fromZ) {
+    if (dead) return;
     player.hp -= d;
     player.lastDamage = elapsed;
+    shake = Math.min(1, shake + 0.5);
     sndHurt();
-    if (player.hp <= 0 && !dead) {
+    if (fromX !== undefined) {
+      const rel = Math.atan2(fromX - player.x, -(fromZ - player.z)) - player.yaw;
+      ui.dmgdir.style.transform = `rotate(${rel}rad)`;
+      ui.dmgdir.dataset.t = elapsed;
+    }
+    if (player.hp <= 0) {
+      player.hp = 0;
       dead = true;
       playing = false;
       $('finalScore').textContent = score;
@@ -400,7 +539,19 @@ void main() { o = uColor; }`;
     }
   }
 
-  function spawnEnemy() {
+  function waveComposition(n) {
+    const q = [];
+    for (let i = 0; i < 3 + n; i++) q.push('grunt');
+    if (n >= 2) for (let i = 0; i < n - 1; i++) q.push('rusher');
+    if (n >= 4) for (let i = 0; i < Math.floor((n - 2) / 2); i++) q.push('heavy');
+    for (let i = q.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [q[i], q[j]] = [q[j], q[i]];
+    }
+    return q;
+  }
+
+  function spawnEnemy(type) {
     let x = 0, z = 0;
     for (let tries = 0; tries < 10; tries++) {
       const a = Math.random() * Math.PI * 2;
@@ -410,16 +561,21 @@ void main() { o = uColor; }`;
       const dx = x - player.x, dz = z - player.z;
       if (dx*dx + dz*dz > 144) break;
     }
+    const s = SPEC[type];
     enemies.push({
-      x, z, hp: 100 + (wave - 1) * 10,
-      nextShot: elapsed + 1 + Math.random() * 1.5,
-      flash: 0, seed: Math.random() * 10, dead: false,
+      type, x, z,
+      hp: s.hp * (1 + (wave - 1) * 0.12),
+      maxHp: s.hp * (1 + (wave - 1) * 0.12),
+      nextShot: elapsed + rand(1, 2.5),
+      nextMelee: 0,
+      flash: 0, seed: Math.random() * 10, phase: Math.random() * 6,
+      yaw: 0, dead: false,
     });
   }
 
   function startWave() {
     wave++;
-    toSpawn = 3 + wave * 2;
+    spawnQueue = waveComposition(wave);
     spawnTimer = 0.3;
     banner('DALGA ' + wave);
   }
@@ -427,14 +583,18 @@ void main() { o = uColor; }`;
   function resetGame() {
     Object.assign(player, {
       x: 0, z: 10, vx: 0, vz: 0, yaw: Math.PI, pitch: 0,
-      hp: 100, ammo: 30, reloading: 0, lastDamage: -99, bobPhase: 0,
+      hp: 100, ammo: 30, reserve: 90, reloading: 0, lastDamage: -99, bobPhase: 0,
     });
     enemies = [];
     tracers = [];
+    particles = [];
+    pickups = [];
     wave = 0; score = 0; kills = 0;
-    toSpawn = 0; spawnTimer = 0; resting = false; waveRest = 0.5;
-    firing = false; fireCooldown = 0; flash = 0; recoil = 0;
+    spawnQueue = []; spawnTimer = 0; resting = false; waveRest = 0.5;
+    firing = false; fireCooldown = 0; flash = 0; recoil = 0; shake = 0;
+    combo = 0; comboTimer = 0;
     elapsed = 0; dead = false;
+    ui.dmgdir.style.opacity = 0;
   }
 
   function update(dt) {
@@ -465,15 +625,25 @@ void main() { o = uColor; }`;
     fireCooldown -= dt;
     flash = Math.max(0, flash - dt * 9);
     recoil = Math.max(0, recoil - dt * 7);
+    shake = Math.max(0, shake - dt * 3);
     if (firing && fireCooldown <= 0) fire();
     if (player.reloading > 0) {
       player.reloading -= dt;
       if (player.reloading <= 0) {
         player.reloading = 0;
-        player.ammo = player.magSize;
+        const need = player.magSize - player.ammo;
+        const take = Math.min(need, player.reserve);
+        player.ammo += take;
+        player.reserve -= take;
         playTone(900, 0.05, 0.2, 'square');
       }
     }
+    if (comboTimer > 0) {
+      comboTimer -= dt;
+      if (comboTimer <= 0) combo = 0;
+    }
+    ui.combo.style.opacity = comboTimer > 0 && combo > 1 ? 1 : 0;
+    if (combo > 1) ui.combo.textContent = 'x' + combo;
 
     for (const e of enemies) {
       if (e.dead) continue;
@@ -481,13 +651,15 @@ void main() { o = uColor; }`;
       const dx = player.x - e.x, dz = player.z - e.z;
       const dist = Math.hypot(dx, dz) || 1;
       const ux = dx / dist, uz = dz / dist;
+      e.yaw = Math.atan2(dx, dz);
+      const s = SPEC[e.type];
+      const spdE = Math.min(5, (s.spd + wave * 0.05));
       let mx = 0, mz = 0;
-      if (dist > 9) {
-        const spdE = Math.min(4, 2.2 + wave * 0.15);
-        mx = ux * spdE; mz = uz * spdE;
-      } else {
-        const s = Math.sin(elapsed * 1.3 + e.seed) * 1.4;
-        mx = -uz * s; mz = ux * s;
+      const keepDist = s.melee ? 0.8 : 9;
+      if (dist > keepDist) { mx = ux * spdE; mz = uz * spdE; }
+      else if (!s.melee) {
+        const strafe = Math.sin(elapsed * 1.3 + e.seed) * 1.4;
+        mx = -uz * strafe; mz = ux * strafe;
       }
       for (const o of enemies) {
         if (o === e || o.dead) continue;
@@ -498,15 +670,23 @@ void main() { o = uColor; }`;
       let ex = e.x + mx * dt, ez = e.z + mz * dt;
       [ex, ez] = collideCircle(ex, ez, 0.6);
       e.x = ex; e.z = ez;
-      if (dist < 24 && elapsed >= e.nextShot) {
-        e.nextShot = elapsed + 1.4 + Math.random() * 1.6;
-        const from = [e.x, 1.5, e.z];
-        const hitChance = Math.max(0.12, 0.5 - dist * 0.016);
+      e.phase += Math.hypot(mx, mz) * dt * 3;
+
+      if (s.melee && dist < 1.4 && elapsed >= e.nextMelee) {
+        e.nextMelee = elapsed + 0.9;
+        sndMelee();
+        damagePlayer(s.dmg + Math.floor(wave / 3), e.x, e.z);
+        player.vx += ux * 5;
+        player.vz += uz * 5;
+      } else if (s.shoot && dist < 26 && elapsed >= e.nextShot) {
+        e.nextShot = elapsed + rand(1.4, 3.0);
+        const from = [e.x + ux * 0.4, 1.4, e.z + uz * 0.4];
+        const hitChance = Math.max(0.1, 0.45 - dist * 0.014);
         if (Math.random() < hitChance) {
           tracers.push({ a: from, b: [player.x, 1.3, player.z], life: 1, c: [1, 0.4, 0.25] });
-          damagePlayer(5 + wave);
+          damagePlayer(s.dmg + Math.floor(wave / 2), e.x, e.z);
         } else {
-          const to = [player.x + (Math.random()-0.5)*3, 1.3 + (Math.random()-0.5)*2, player.z + (Math.random()-0.5)*3];
+          const to = [player.x + rand(-1.5,1.5), rand(0.4,2.4), player.z + rand(-1.5,1.5)];
           tracers.push({ a: from, b: to, life: 1, c: [1, 0.4, 0.25] });
         }
         sndEnemy(dist);
@@ -517,13 +697,41 @@ void main() { o = uColor; }`;
     for (const t of tracers) t.life -= dt * 6;
     tracers = tracers.filter(t => t.life > 0);
 
+    for (const p of particles) {
+      p.p[0] += p.v[0] * dt;
+      p.p[1] += p.v[1] * dt;
+      p.p[2] += p.v[2] * dt;
+      p.v[1] -= 9 * dt;
+      p.life -= dt * 2.2;
+    }
+    particles = particles.filter(p => p.life > 0);
+
+    for (const pk of pickups) {
+      const dx = player.x - pk.x, dz = player.z - pk.z;
+      if (dx*dx + dz*dz < 1.44) {
+        if (pk.kind === 'med') {
+          player.hp = Math.min(100, player.hp + 40);
+          popup([pk.x, 1.2, pk.z], '+40 CAN', false);
+        } else {
+          player.reserve += 45;
+          popup([pk.x, 1.2, pk.z], '+45 CEPHANE', false);
+        }
+        sndPickup();
+        pk.dead = true;
+      }
+    }
+    pickups = pickups.filter(p => !p.dead);
+
     if (elapsed - player.lastDamage > 4 && player.hp < 100) {
       player.hp = Math.min(100, player.hp + 14 * dt);
     }
 
-    if (toSpawn > 0) {
+    if (spawnQueue.length > 0) {
       spawnTimer -= dt;
-      if (spawnTimer <= 0) { spawnEnemy(); toSpawn--; spawnTimer = 0.7; }
+      if (spawnTimer <= 0) {
+        spawnEnemy(spawnQueue.pop());
+        spawnTimer = Math.max(0.4, 1.0 - wave * 0.05);
+      }
     } else if (enemies.length === 0) {
       if (!resting) {
         resting = true;
@@ -538,7 +746,15 @@ void main() { o = uColor; }`;
       }
     }
 
-    ui.vignette.style.opacity = Math.max(0, 1 - (elapsed - player.lastDamage) * 1.6);
+    const dmgFade = Math.max(0, 1 - (elapsed - player.lastDamage) * 1.6);
+    const lowHp = player.hp < 30 && !dead ? 0.22 + 0.14 * Math.sin(elapsed * 6) : 0;
+    ui.vignette.style.opacity = Math.max(dmgFade, lowHp);
+    if (elapsed - +(ui.dmgdir.dataset.t || -99) < 1) {
+      ui.dmgdir.style.opacity = 1 - (elapsed - +ui.dmgdir.dataset.t);
+    } else {
+      ui.dmgdir.style.opacity = 0;
+    }
+
     const hp = Math.max(0, Math.round(player.hp));
     if (hp !== lastHp) {
       lastHp = hp;
@@ -547,7 +763,9 @@ void main() { o = uColor; }`;
     }
     if (score !== lastScore) { lastScore = score; ui.score.textContent = score; }
     if (kills !== lastKills) { lastKills = kills; ui.kills.textContent = kills; }
-    const at = player.reloading > 0 ? 'DOLDURULUYOR…' : player.ammo + ' / ∞';
+    const ec = enemies.length + spawnQueue.length;
+    if (ec !== lastEcount) { lastEcount = ec; ui.ecount.textContent = ec; }
+    const at = player.reloading > 0 ? 'DOLDURULUYOR…' : player.ammo + ' / ' + player.reserve;
     if (at !== lastAmmoTxt) {
       lastAmmoTxt = at;
       ui.ammo.textContent = at;
@@ -565,15 +783,85 @@ void main() { o = uColor; }`;
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
   }
 
+  function part(base, ox, oy, oz, sx, sy, sz, color) {
+    const m = mat4Mul(mat4Mul(base, mat4Trans(ox, oy, oz)), mat4Scale(sx, sy, sz));
+    drawMesh(boxMesh, m, color);
+  }
+
+  function drawEnemy(e) {
+    const s = SPEC[e.type];
+    const fl = e.flash;
+    const body = [
+      s.color[0] + fl, s.color[1] + fl * 0.3, s.color[2] + fl * 0.3,
+    ];
+    const base = mat4Mul(mat4Trans(e.x, 0, e.z), mat4RotY(e.yaw));
+    const sw = Math.sin(e.phase) * 0.14;
+    part(base, -0.16, 0.4, sw, 0.2, 0.8, 0.22, [0.16, 0.16, 0.19]);
+    part(base, 0.16, 0.4, -sw, 0.2, 0.8, 0.22, [0.16, 0.16, 0.19]);
+    part(base, 0, 1.15, 0, 0.62, 0.7, 0.36, body);
+    part(base, 0, 1.15, 0.02, 0.5, 0.28, 0.4, [body[0]*0.6, body[1]*0.6, body[2]*0.6]);
+    part(base, 0, 1.62, 0, 0.34, 0.32, 0.34, s.head);
+    part(base, 0, 1.64, 0.18, 0.24, 0.1, 0.02, [0.2, 1, 0.9]);
+    part(base, -0.42, 1.2, -sw * 0.6, 0.14, 0.55, 0.16, body);
+    part(base, 0.42, 1.2, sw * 0.6, 0.14, 0.55, 0.16, body);
+    part(base, 0.3, 1.25, 0.35, 0.1, 0.1, 0.6, [0.1, 0.1, 0.12]);
+  }
+
+  function drawGun(f, r, u) {
+    const bobX = Math.sin(player.bobPhase * Math.PI) * 0.012;
+    const bobY = Math.abs(Math.cos(player.bobPhase * Math.PI)) * 0.012;
+    const reloadDip = player.reloading > 0
+      ? Math.sin(Math.PI * clamp(1 - player.reloading / 1.4, 0, 1)) * 0.25
+      : 0;
+    const gp = [
+      player.x + f[0]*0.5 + r[0]*(0.26 + bobX),
+      1.7 + f[1]*0.5 - 0.24 + bobY - recoil*0.04 - reloadDip,
+      player.z + f[2]*0.5 + r[2]*(0.26 + bobX),
+    ];
+    const base = mat4Mul(mat4Trans(gp[0], gp[1], gp[2]), mat4RotY(player.yaw));
+    const dark = [0.38, 0.4, 0.46];
+    const grip = [0.5, 0.4, 0.3];
+    part(base, 0, 0, 0.05, 0.07, 0.1, 0.34, dark);
+    part(base, 0, -0.01, 0.3, 0.045, 0.045, 0.3, [0.28, 0.29, 0.34]);
+    part(base, 0, -0.11, -0.02, 0.05, 0.15, 0.08, grip);
+    part(base, 0, 0.08, 0.02, 0.03, 0.04, 0.1, [0.55, 0.58, 0.65]);
+    part(base, 0, 0.015, -0.16, 0.06, 0.07, 0.1, grip);
+    if (flash > 0.05) {
+      const s = 0.16 * flash;
+      part(base, 0, 0, 0.5 + 0.1 * flash, s, s, s * 1.6, [1, 0.8, 0.3]);
+    }
+  }
+
+  function fxQuad(c, rw, uh, color) {
+    const { r, u } = camBasisCache;
+    const ax = c[0] - r[0]*rw/2 - u[0]*uh/2, ay = c[1] - r[1]*rw/2 - u[1]*uh/2, az = c[2] - r[2]*rw/2 - u[2]*uh/2;
+    const bx = c[0] + r[0]*rw/2 - u[0]*uh/2, by = c[1] + r[1]*rw/2 - u[1]*uh/2, bz = c[2] + r[2]*rw/2 - u[2]*uh/2;
+    const cx = c[0] + r[0]*rw/2 + u[0]*uh/2, cy = c[1] + r[1]*rw/2 + u[1]*uh/2, cz = c[2] + r[2]*rw/2 + u[2]*uh/2;
+    const dx = c[0] - r[0]*rw/2 + u[0]*uh/2, dy = c[1] - r[1]*rw/2 + u[1]*uh/2, dz = c[2] - r[2]*rw/2 + u[2]*uh/2;
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      ax,ay,az, bx,by,bz, cx,cy,cz,
+      ax,ay,az, cx,cy,cz, dx,dy,dz,
+    ]), gl.DYNAMIC_DRAW);
+    gl.uniform4f(effect.u.uColor, color[0], color[1], color[2], color[3]);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  let camBasisCache = { r: [1,0,0], u: [0,1,0] };
+
   function render() {
     const { f, r, u } = camBasis();
-    const eye = [player.x, 1.7, player.z];
+    camBasisCache = { r, u };
+    let eye = [player.x, 1.7, player.z];
+    if (shake > 0) {
+      eye = [eye[0] + rand(-1,1)*shake*0.04, eye[1] + rand(-1,1)*shake*0.04, eye[2] + rand(-1,1)*shake*0.04];
+    }
     const proj = mat4Persp(75 * Math.PI / 180, canvas.width / Math.max(1, canvas.height), 0.05, 200);
     const view = viewMatrix(eye, r, u, f);
 
     gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clearColor(0.05, 0.06, 0.09, 1);
+    gl.clearColor(0.07, 0.08, 0.12, 1);
     gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.BLEND);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -593,61 +881,70 @@ void main() { o = uColor; }`;
     for (const c of crates) {
       const model = mat4Mul(mat4Trans(c.x, c.h / 2, c.z), mat4Scale(c.s, c.h, c.s));
       drawMesh(boxMesh, model, [0.52, 0.42, 0.32]);
+      const top = mat4Mul(mat4Trans(c.x, c.h + 0.05, c.z), mat4Scale(c.s * 0.9, 0.1, c.s * 0.9));
+      drawMesh(boxMesh, top, [0.4, 0.32, 0.24]);
     }
 
-    for (const e of enemies) {
-      const fl = e.flash;
-      const body = mat4Mul(mat4Trans(e.x, 0.95, e.z), mat4Scale(0.8, 1.3, 0.55));
-      drawMesh(boxMesh, body, [0.85 + fl*0.15, 0.2, 0.18]);
-      const legs = mat4Mul(mat4Trans(e.x, 0.2, e.z), mat4Scale(0.62, 0.4, 0.45));
-      drawMesh(boxMesh, legs, [0.25, 0.25, 0.28]);
-      const head = mat4Mul(mat4Trans(e.x, 1.72, e.z), mat4Scale(0.45, 0.45, 0.45));
-      drawMesh(boxMesh, head, [0.95 + fl*0.05, 0.3, 0.26]);
-      const gun = mat4Mul(
-        mat4Trans(e.x + Math.cos(player.yaw)*0.5, 1.35, e.z + Math.sin(player.yaw)*0.5),
-        mat4Scale(0.14, 0.14, 0.7)
-      );
-      drawMesh(boxMesh, gun, [0.12, 0.12, 0.14]);
+    for (const pk of pickups) {
+      const bob = 0.4 + Math.sin(elapsed * 2 + pk.seed) * 0.08;
+      const base = mat4Mul(mat4Trans(pk.x, bob, pk.z), mat4RotY(elapsed * 2 + pk.seed));
+      if (pk.kind === 'med') {
+        part(base, 0, 0, 0, 0.5, 0.3, 0.5, [0.15, 0.75, 0.35]);
+        part(base, 0, 0.16, 0, 0.34, 0.06, 0.12, [1, 1, 1]);
+        part(base, 0, 0.16, 0, 0.12, 0.06, 0.34, [1, 1, 1]);
+      } else {
+        part(base, 0, 0, 0, 0.42, 0.3, 0.42, [0.9, 0.75, 0.2]);
+        part(base, 0, 0.17, 0, 0.3, 0.08, 0.3, [0.55, 0.45, 0.12]);
+      }
     }
+
+    for (const e of enemies) drawEnemy(e);
 
     gl.clear(gl.DEPTH_BUFFER_BIT);
-    const bobY = Math.sin(player.bobPhase * Math.PI * 2) * 0.015;
-    const gp = [
-      eye[0] + f[0]*0.5 + r[0]*0.26,
-      eye[1] + f[1]*0.5 - 0.24 + bobY - recoil*0.03,
-      eye[2] + f[2]*0.5 + r[2]*0.26,
-    ];
-    drawMesh(
-      boxMesh,
-      mat4Mul(mat4Mul(mat4Trans(gp[0], gp[1], gp[2]), mat4RotY(player.yaw)), mat4Scale(0.09, 0.11, 0.55)),
-      [0.18, 0.2, 0.24]
-    );
-    if (flash > 0.05) {
-      const mp = [gp[0] + f[0]*0.35, gp[1] + f[1]*0.35, gp[2] + f[2]*0.35];
-      const s = 0.14 * flash;
-      drawMesh(boxMesh, mat4Mul(mat4Trans(mp[0], mp[1], mp[2]), mat4Scale(s, s, s)), [1, 0.8, 0.3], 0, flash);
-    }
+    drawGun(f, r, u);
 
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(line.p);
-    gl.uniformMatrix4fv(line.u.uProj, false, proj);
-    gl.uniformMatrix4fv(line.u.uView, false, view);
-    gl.bindVertexArray(lineVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, lineVbo);
+    gl.depthMask(false);
+    gl.useProgram(effect.p);
+    gl.uniformMatrix4fv(effect.u.uProj, false, proj);
+    gl.uniformMatrix4fv(effect.u.uView, false, view);
+    gl.bindVertexArray(fxVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, fxVbo);
+
     for (const t of tracers) {
+      let end = t.b;
+      if (!end && t.e && !t.e.dead) {
+        end = [t.e.x, 1.2, t.e.z];
+      } else if (!end) {
+        end = t.b || [0, 0, 0];
+      }
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
-        t.a[0], t.a[1], t.a[2], t.b[0], t.b[1], t.b[2],
+        t.a[0], t.a[1], t.a[2], end[0], end[1], end[2],
       ]), gl.DYNAMIC_DRAW);
-      gl.uniform4f(line.u.uColor, t.c[0], t.c[1], t.c[2], Math.min(1, t.life));
+      gl.uniform4f(effect.u.uColor, t.c[0], t.c[1], t.c[2], Math.min(1, t.life));
       gl.drawArrays(gl.LINES, 0, 2);
     }
-    gl.bindVertexArray(null);
+
+    for (const e of enemies) {
+      if (e.dead || e.hp >= e.maxHp) continue;
+      const frac = clamp(e.hp / e.maxHp, 0, 1);
+      const c = [e.x, 2.1, e.z];
+      fxQuad(c, 0.9, 0.1, [0, 0, 0, 0.55]);
+      fxQuad([c[0] - (1 - frac) * 0.225 * r[0], c[1], c[2] - (1 - frac) * 0.225 * r[2]], 0.9 * frac, 0.07, [1, 0.25, 0.2, 0.9]);
+    }
+
+    for (const p of particles) {
+      fxQuad(p.p, p.size, p.size, [p.c[0], p.c[1], p.c[2], Math.min(1, p.life)]);
+    }
+
+    gl.depthMask(true);
     gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
   }
 
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.75 : 2);
     canvas.width = Math.round(innerWidth * dpr);
     canvas.height = Math.round(innerHeight * dpr);
   }
