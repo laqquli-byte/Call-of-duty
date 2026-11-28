@@ -3,7 +3,7 @@
 
   const $ = id => document.getElementById(id);
   const canvas = $('gl');
-  const gl = canvas.getContext('webgl2', { antialias: true });
+  const gl = canvas.getContext('webgl2', { antialias: false });
 
   if (!gl) {
     $('glerror').hidden = false;
@@ -34,6 +34,7 @@
     gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
     gl.bindAttribLocation(p, 0, 'aPos');
     gl.bindAttribLocation(p, 1, 'aNormal');
+    gl.bindAttribLocation(p, 1, 'aUV');
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
       console.error(gl.getProgramInfoLog(p));
@@ -69,41 +70,111 @@ uniform vec3 uColor;
 uniform vec3 uCamPos;
 uniform float uFlash;
 uniform float uGrid;
+uniform float uSky;
 out vec4 o;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
 void main() {
+  vec3 dir = normalize(vWorld - uCamPos);
+  if (uSky > 0.5) {
+    float t = clamp(dir.y * 1.4 + 0.2, 0.0, 1.0);
+    vec3 sky = mix(vec3(0.85, 0.45, 0.2), vec3(0.06, 0.08, 0.2), pow(t, 0.5));
+    vec3 sun = normalize(vec3(0.5, 0.35, 0.2));
+    float s = max(dot(dir, sun), 0.0);
+    sky += vec3(1.0, 0.6, 0.3) * pow(s, 220.0) * 3.0;
+    sky += vec3(0.95, 0.5, 0.25) * pow(s, 5.0) * 0.5;
+    if (dir.y > 0.12) {
+      float st = step(0.9985, hash(floor(dir.xz * 320.0)));
+      sky += vec3(st) * 0.5 * smoothstep(0.12, 0.45, dir.y);
+    }
+    o = vec4(sky, 1.0);
+    return;
+  }
   vec3 N = normalize(vNormal);
-  vec3 L = normalize(vec3(0.4, 1.0, 0.3));
+  vec3 L = normalize(vec3(0.5, 0.5, 0.25));
   float diff = max(dot(N, L), 0.0);
-  vec3 col = uColor * (0.5 + 0.5 * diff);
+  vec3 col = uColor * (0.6 + 0.4 * diff);
   if (uGrid > 0.5) {
     vec2 chk = floor(vWorld.xz * 0.5);
     float checker = mod(chk.x + chk.y, 2.0);
     col *= 0.88 + checker * 0.24;
+    float n = hash(floor(vWorld.xz * 4.0));
+    col *= 0.94 + n * 0.12;
     vec2 gp = vWorld.xz * 0.5;
     vec2 g = abs(fract(gp) - 0.5) / max(fwidth(gp), vec2(1e-4));
     float line = 1.0 - min(min(g.x, g.y), 1.0);
-    col = mix(col, vec3(0.15, 0.55, 0.5), line * 0.45);
+    col = mix(col, vec3(0.35, 0.5, 0.42), line * 0.35);
+  } else {
+    float n = hash(floor(vWorld.xz * 6.0) + floor(vWorld.y * 6.0));
+    col *= 0.93 + n * 0.14;
   }
   col += uFlash * vec3(0.10, 0.08, 0.03);
   float d = distance(vWorld, uCamPos);
-  float fog = clamp(d / 90.0, 0.0, 1.0);
+  float fog = clamp(d / 95.0, 0.0, 1.0);
   fog *= fog;
-  o = vec4(mix(col, vec3(0.07, 0.08, 0.12), fog), 1.0);
+  o = vec4(mix(col, vec3(0.2, 0.14, 0.15), fog), 1.0);
 }`;
 
-  const effectVS = `#version 300 es
+  const fxVS = `#version 300 es
 in vec3 aPos;
+in vec2 aUV;
 uniform mat4 uProj, uView;
-void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); }`;
+out vec2 vUV;
+void main() {
+  vUV = aUV;
+  gl_Position = uProj * uView * vec4(aPos, 1.0);
+}`;
 
-  const effectFS = `#version 300 es
+  const fxFS = `#version 300 es
 precision highp float;
+in vec2 vUV;
 uniform vec4 uColor;
+uniform float uSoft;
 out vec4 o;
-void main() { o = uColor; }`;
+void main() {
+  float a = uColor.a;
+  if (uSoft > 0.5) a *= smoothstep(0.5, 0.18, length(vUV - 0.5));
+  o = vec4(uColor.rgb, a);
+}`;
+
+  const postVS = `#version 300 es
+out vec2 vUV;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUV = p * 0.5 + 0.5;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+  const postFS = `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform float uTime;
+uniform float uHurt;
+out vec4 o;
+void main() {
+  vec2 uv = vUV;
+  vec2 d = uv - 0.5;
+  float r2 = dot(d, d);
+  float ab = 0.003 * r2 * 4.0;
+  vec3 col;
+  col.r = texture(uTex, uv + d * ab).r;
+  col.g = texture(uTex, uv).g;
+  col.b = texture(uTex, uv - d * ab).b;
+  col = (col - 0.5) * 1.04 + 0.5;
+  float vig = smoothstep(0.85, 0.2, length(d) * 1.35);
+  col *= mix(0.8, 1.0, vig);
+  float g = fract(sin(dot(uv + fract(uTime * 0.13), vec2(12.9898, 78.233))) * 43758.5453);
+  col += (g - 0.5) * 0.04;
+  float edge = smoothstep(0.45, 0.95, length(d) * 1.4);
+  col = mix(col, vec3(col.r * 1.3 + 0.05, col.g * 0.55, col.b * 0.55), clamp(uHurt, 0.0, 1.0) * edge);
+  o = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
 
   const scene = program(sceneVS, sceneFS);
-  const effect = program(effectVS, effectFS);
+  const fx = program(fxVS, fxFS);
+  const post = program(postVS, postFS);
 
   function mat4Ident() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
   function mat4Mul(a, b) {
@@ -200,8 +271,35 @@ void main() { o = uColor; }`;
   const fxVbo = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, fxVbo);
   gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
   gl.bindVertexArray(null);
+
+  const postVao = gl.createVertexArray();
+
+  let fbo = null, fboTex = null, fboDepth = null, fboW = 0, fboH = 0, postOk = true;
+  function ensureFbo(w, h) {
+    if (fbo && fboW === w && fboH === h) return;
+    if (fboTex) { gl.deleteTexture(fboTex); gl.deleteRenderbuffer(fboDepth); gl.deleteFramebuffer(fbo); }
+    fboTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, fboTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    fboDepth = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, fboDepth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+    fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, fboDepth);
+    postOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    fboW = w; fboH = h;
+  }
 
   const ARENA = 30;
   const crates = [
@@ -253,27 +351,33 @@ void main() { o = uColor; }`;
     reloading: 0, lastDamage: -99, bobPhase: 0,
   };
   let enemies = [];
+  let corpses = [];
   let tracers = [];
   let particles = [];
   let pickups = [];
   let wave = 0, score = 0, kills = 0;
+  let shotsFired = 0, shotsHit = 0, headshotHits = 0;
   let spawnQueue = [], spawnTimer = 0, resting = false, waveRest = 0;
-  let firing = false, fireCooldown = 0, flash = 0, recoil = 0, shake = 0;
+  let firing = false, ads = false, sprint = false;
+  let fireCooldown = 0, flash = 0, recoil = 0, recoilAccum = 0, shake = 0;
+  let fovCur = 75;
   let combo = 0, comboTimer = 0;
   let elapsed = 0, playing = false, dead = false;
   const keys = {};
   const joy = { id: null, x: 0, y: 0, ox: 0, oy: 0 };
   let lookId = null, lookLX = 0, lookLY = 0;
+  let muted = false;
 
   const ui = {
     healthbar: $('healthbar'), score: $('score'), kills: $('kills'), wave: $('wave'),
-    ecount: $('ecount'), ammo: $('ammo'), reserve: $('reserve'), banner: $('banner'),
+    ecount: $('ecount'), ammo: $('ammo'), banner: $('banner'),
     vignette: $('vignette'), hitmarker: $('hitmarker'), overlay: $('overlay'),
     death: $('death'), joyBase: $('joyBase'), joyKnob: $('joyKnob'),
     btnFire: $('btnFire'), dmgdir: $('dmgdir'), popups: $('popups'), combo: $('combo'),
     crosshair: $('crosshair'),
+    statAcc: $('statAcc'), statHead: $('statHead'), statScore: $('statScore'), statKills: $('statKills'), statWave: $('statWave'),
   };
-  let lastScore = -1, lastKills = -1, lastAmmoTxt = '', lastResTxt = '', lastHp = -1, lastEcount = -1;
+  let lastScore = -1, lastKills = -1, lastAmmoTxt = '', lastHp = -1, lastEcount = -1;
   let hmTimer = 0, chTimer = 0;
 
   function banner(text) {
@@ -313,7 +417,7 @@ void main() { o = uColor; }`;
   function popup(worldPos, text, head) {
     const { f, r, u } = camBasis();
     const eye = [player.x, 1.7, player.z];
-    const proj = mat4Persp(75 * Math.PI / 180, innerWidth / Math.max(1, innerHeight), 0.05, 200);
+    const proj = mat4Persp(fovCur * Math.PI / 180, innerWidth / Math.max(1, innerHeight), 0.05, 200);
     const view = viewMatrix(eye, r, u, f);
     const s = project(worldPos, view, proj);
     if (!s) return;
@@ -326,17 +430,34 @@ void main() { o = uColor; }`;
     setTimeout(() => el.remove(), 800);
   }
 
-  let AC = null, master = null, noiseBuf = null;
+  let AC = null, master = null, noiseBuf = null, musicGain = null, droneNodes = [];
   function initAudio() {
     if (AC) return;
     try {
       AC = new (window.AudioContext || window.webkitAudioContext)();
       master = AC.createGain();
-      master.gain.value = 0.35;
+      master.gain.value = muted ? 0 : 0.35;
       master.connect(AC.destination);
       noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
       const d = noiseBuf.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      musicGain = AC.createGain();
+      musicGain.gain.value = 0.16;
+      musicGain.connect(master);
+      const f = AC.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 260;
+      f.connect(musicGain);
+      for (const freq of [55, 55.4, 82.5]) {
+        const o = AC.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = freq;
+        const g = AC.createGain();
+        g.gain.value = 0.3;
+        o.connect(g); g.connect(f);
+        o.start();
+        droneNodes.push(o);
+      }
     } catch (e) { AC = null; }
   }
   function playNoise(vol, dur, freq, delay) {
@@ -369,16 +490,16 @@ void main() { o = uColor; }`;
     o.stop(t + dur + 0.05);
   }
   const sndShoot = () => {
-    playNoise(0.42, 0.09, 2400);
-    playNoise(0.25, 0.16, 500);
-    playTone(140, 0.07, 0.22, 'sawtooth', 0, 60);
+    playNoise(0.4, 0.08, 2600);
+    playNoise(0.22, 0.16, 500);
+    playTone(140, 0.07, 0.2, 'sawtooth', 0, 60);
   };
   const sndEnemy = d => playNoise(clamp(0.26 * (1 - d / 30), 0.03, 0.26), 0.1, 700);
   const sndHit = head => {
     playTone(head ? 1400 : 1100, 0.05, 0.22, 'square');
     if (head) playTone(1900, 0.06, 0.18, 'square', 0.05);
   };
-  const sndKill = () => playTone(300, 0.25, 0.22, 'sawtooth', 0, 70);
+  const sndKill = () => playTone(300, 0.25, 0.2, 'sawtooth', 0, 70);
   const sndHurt = () => playTone(90, 0.2, 0.4, 'sine');
   const sndMelee = () => playNoise(0.3, 0.12, 350);
   const sndPickup = () => { playTone(600, 0.07, 0.2, 'sine'); playTone(1200, 0.1, 0.2, 'sine', 0.07); };
@@ -388,6 +509,21 @@ void main() { o = uColor; }`;
     playTone(900, 0.05, 0.2, 'square', 1.1);
   };
   const sndDry = () => playTone(500, 0.03, 0.15, 'square');
+
+  let musicTimer = null, musicTick = 0;
+  function startMusic() {
+    if (!AC || musicTimer) return;
+    musicTimer = setInterval(() => {
+      if (!playing) return;
+      musicTick++;
+      if (musicTick % 8 === 0) playTone(110, 0.3, 0.5, 'sine', 0, 38);
+      if (musicTick % 8 === 4) playTone(90, 0.25, 0.35, 'sine', 0, 36);
+      if (musicTick % 2 === 1) playNoise(0.04, 0.04, 7000);
+    }, 250);
+  }
+  function stopMusic() {
+    if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+  }
 
   function camBasis() {
     const cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
@@ -419,7 +555,7 @@ void main() { o = uColor; }`;
       particles.push({
         p: pos.slice(),
         v: [rand(-1,1)*spd, rand(0.5,1.5)*spd, rand(-1,1)*spd],
-        life: 1, size: rand(0.04, 0.1), c: color,
+        life: 1, size: rand(0.05, 0.12), c: color,
       });
     }
   }
@@ -432,67 +568,79 @@ void main() { o = uColor; }`;
       return;
     }
     player.ammo--;
-    fireCooldown = 0.11;
+    shotsFired++;
+    fireCooldown = ads ? 0.13 : 0.11;
     flash = 1;
     recoil = 1;
+    recoilAccum = Math.min(0.06, recoilAccum + (ads ? 0.002 : 0.004));
+    player.pitch = clamp(player.pitch + (ads ? 0.0025 : 0.005), -1.45, 1.45);
     crosshairKick();
     sndShoot();
-    let { f } = camBasis();
+    const { f, r, u } = camBasis();
+    const spd2 = Math.hypot(player.vx, player.vz);
+    const spread = ads ? 0.004 : 0.016 + spd2 * 0.0035 + (sprint ? 0.02 : 0);
+    let dir = [
+      f[0] + r[0]*rand(-1,1)*spread + u[0]*rand(-1,1)*spread,
+      f[1] + u[1]*rand(-1,1)*spread,
+      f[2] + r[2]*rand(-1,1)*spread + u[2]*rand(-1,1)*spread,
+    ];
+    const dl = Math.hypot(dir[0], dir[1], dir[2]);
+    dir = dir.map(v => v / dl);
 
     if (IS_TOUCH) {
       let steer = null, bestAng = 0.075;
       for (const e of enemies) {
-        const to = [e.x - player.x, 1.1 - 1.7, e.z - player.z];
+        const to = [e.x - player.x, -0.6, e.z - player.z];
         const d = Math.hypot(to[0], to[1], to[2]);
         if (d > 40) continue;
-        const dot = (to[0]*f[0] + to[1]*f[1] + to[2]*f[2]) / d;
+        const dot = (to[0]*dir[0] + to[1]*dir[1] + to[2]*dir[2]) / d;
         const ang = Math.acos(clamp(dot, -1, 1));
         if (ang < bestAng) { bestAng = ang; steer = to.map(v => v / d); }
       }
-      if (steer) {
-        f = [
-          f[0] + (steer[0] - f[0]) * 0.85,
-          f[1] + (steer[1] - f[1]) * 0.85,
-          f[2] + (steer[2] - f[2]) * 0.85,
+      if (steer && !ads) {
+        dir = [
+          dir[0] + (steer[0] - dir[0]) * 0.85,
+          dir[1] + (steer[1] - dir[1]) * 0.85,
+          dir[2] + (steer[2] - dir[2]) * 0.85,
         ];
-        const fl = Math.hypot(f[0], f[1], f[2]);
-        f = f.map(v => v / fl);
+        const fl2 = Math.hypot(dir[0], dir[1], dir[2]);
+        dir = dir.map(v => v / fl2);
       }
     }
 
     const eye = [player.x, 1.7, player.z];
-    const inflate = IS_TOUCH ? 0.13 : 0;
+    const inflate = IS_TOUCH && !ads ? 0.13 : 0;
     let best = null;
     for (const e of enemies) {
       const s = SPEC[e.type];
-      const tHead = raySphere(eye, f, [e.x, 1.62, e.z], s.headR + inflate);
-      const tBody = raySphere(eye, f, [e.x, 1.0, e.z], s.hitR + inflate);
+      const tHead = raySphere(eye, dir, [e.x, 1.62, e.z], s.headR + inflate);
+      const tBody = raySphere(eye, dir, [e.x, 1.0, e.z], s.hitR + inflate);
       let t = -1, head = false;
       if (tHead >= 0 && (tBody < 0 || tHead <= tBody + 0.2)) { t = tHead; head = true; }
       else if (tBody >= 0) t = tBody;
       if (t >= 0 && (!best || t < best.t)) best = { e, t, head };
     }
-    const { r, u } = camBasis();
     const muzzle = [
-      eye[0] + f[0]*0.55 + r[0]*0.22,
-      eye[1] + f[1]*0.55 - 0.2,
-      eye[2] + f[2]*0.55 + r[2]*0.22,
+      eye[0] + dir[0]*0.55 + r[0]*(ads ? 0.04 : 0.22),
+      eye[1] + dir[1]*0.55 - (ads ? 0.12 : 0.2),
+      eye[2] + dir[2]*0.55 + r[2]*(ads ? 0.04 : 0.22),
     ];
     if (best) {
-      const end = [eye[0]+f[0]*best.t, eye[1]+f[1]*best.t, eye[2]+f[2]*best.t];
+      const end = [eye[0]+dir[0]*best.t, eye[1]+dir[1]*best.t, eye[2]+dir[2]*best.t];
       const dmg = best.head ? 90 : 34;
       best.e.hp -= dmg;
       best.e.flash = 1;
+      shotsHit++;
+      if (best.head) headshotHits++;
       hitmark(best.head);
       sndHit(best.head);
       burst(end, best.head ? [1, 0.3, 0.2] : [1, 0.7, 0.3], 4, 2);
       if (best.e.hp <= 0) killEnemy(best.e, end);
       else popup(end, '-' + dmg, best.head);
+      tracers.push({ a: muzzle, b: end, life: 1, c: [1, 0.85, 0.4] });
+    } else {
+      tracers.push({ a: muzzle, b: [eye[0]+dir[0]*60, eye[1]+dir[1]*60, eye[2]+dir[2]*60], life: 1, c: [1, 0.85, 0.4] });
     }
-    const missEnd = best
-      ? null
-      : [eye[0]+f[0]*60, eye[1]+f[1]*60, eye[2]+f[2]*60];
-    tracers.push({ a: muzzle, b: best ? null : missEnd, e: best ? best.e : null, t: best ? best.t : 60, life: 1, c: [1, 0.85, 0.4] });
   }
 
   function killEnemy(e, at) {
@@ -503,6 +651,7 @@ void main() { o = uColor; }`;
     score += pts;
     kills++;
     e.dead = true;
+    corpses.push({ x: e.x, z: e.z, yaw: e.yaw, type: e.type, t: 0 });
     popup(at || [e.x, 1.4, e.z], '+' + pts + (combo > 1 ? ' x' + combo : ''), false);
     burst([e.x, 1.1, e.z], s.color, 12, 3);
     sndKill();
@@ -531,9 +680,12 @@ void main() { o = uColor; }`;
       player.hp = 0;
       dead = true;
       playing = false;
-      $('finalScore').textContent = score;
-      $('finalKills').textContent = kills;
-      $('finalWave').textContent = wave;
+      stopMusic();
+      ui.statScore.textContent = score;
+      ui.statKills.textContent = kills;
+      ui.statWave.textContent = wave;
+      ui.statHead.textContent = headshotHits;
+      ui.statAcc.textContent = shotsFired > 0 ? Math.round(shotsHit / shotsFired * 100) + '%' : '0%';
       ui.death.hidden = false;
       if (document.pointerLockElement) document.exitPointerLock();
     }
@@ -586,12 +738,16 @@ void main() { o = uColor; }`;
       hp: 100, ammo: 30, reserve: 90, reloading: 0, lastDamage: -99, bobPhase: 0,
     });
     enemies = [];
+    corpses = [];
     tracers = [];
     particles = [];
     pickups = [];
     wave = 0; score = 0; kills = 0;
+    shotsFired = 0; shotsHit = 0; headshotHits = 0;
     spawnQueue = []; spawnTimer = 0; resting = false; waveRest = 0.5;
-    firing = false; fireCooldown = 0; flash = 0; recoil = 0; shake = 0;
+    firing = false; ads = false; sprint = false;
+    fireCooldown = 0; flash = 0; recoil = 0; recoilAccum = 0; shake = 0;
+    fovCur = 75;
     combo = 0; comboTimer = 0;
     elapsed = 0; dead = false;
     ui.dmgdir.style.opacity = 0;
@@ -609,9 +765,11 @@ void main() { o = uColor; }`;
     let iy = -joy.y + (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
     const il = Math.hypot(ix, iy);
     if (il > 1) { ix /= il; iy /= il; }
+    sprint = !ads && (keys.ShiftLeft || keys.ShiftRight || (IS_TOUCH && iy > 0.92 && !firing));
+    const moveSpd = ads ? 4 : sprint ? 10 : 7;
     const cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
-    const tvx = (sy * iy + cy * ix) * 7;
-    const tvz = (-cy * iy + sy * ix) * 7;
+    const tvx = (sy * iy + cy * ix) * moveSpd;
+    const tvz = (-cy * iy + sy * ix) * moveSpd;
     const k = Math.min(1, dt * 10);
     player.vx += (tvx - player.vx) * k;
     player.vz += (tvz - player.vz) * k;
@@ -620,12 +778,20 @@ void main() { o = uColor; }`;
     [nx, nz] = collideCircle(nx, nz, 0.5);
     player.x = nx; player.z = nz;
     const spd = Math.hypot(player.vx, player.vz);
-    player.bobPhase += spd * dt * 1.7;
+    player.bobPhase += spd * dt * (sprint ? 2.4 : 1.7);
+
+    const fovTarget = ads ? 52 : sprint && spd > 6 ? 82 : 75;
+    fovCur += (fovTarget - fovCur) * Math.min(1, dt * 10);
 
     fireCooldown -= dt;
     flash = Math.max(0, flash - dt * 9);
     recoil = Math.max(0, recoil - dt * 7);
     shake = Math.max(0, shake - dt * 3);
+    if (recoilAccum > 0) {
+      const rec = Math.min(recoilAccum, dt * 0.14);
+      player.pitch = clamp(player.pitch - rec, -1.45, 1.45);
+      recoilAccum -= rec;
+    }
     if (firing && fireCooldown <= 0) fire();
     if (player.reloading > 0) {
       player.reloading -= dt;
@@ -644,6 +810,9 @@ void main() { o = uColor; }`;
     }
     ui.combo.style.opacity = comboTimer > 0 && combo > 1 ? 1 : 0;
     if (combo > 1) ui.combo.textContent = 'x' + combo;
+
+    for (const c of corpses) c.t += dt * 1.6;
+    corpses = corpses.filter(c => c.t < 1.3);
 
     for (const e of enemies) {
       if (e.dead) continue;
@@ -747,8 +916,9 @@ void main() { o = uColor; }`;
     }
 
     const dmgFade = Math.max(0, 1 - (elapsed - player.lastDamage) * 1.6);
-    const lowHp = player.hp < 30 && !dead ? 0.22 + 0.14 * Math.sin(elapsed * 6) : 0;
-    ui.vignette.style.opacity = Math.max(dmgFade, lowHp);
+    const lowHp = player.hp < 30 && !dead ? 0.25 + 0.15 * Math.sin(elapsed * 6) : 0;
+    const hurtLevel = Math.min(1, dmgFade * 0.9 + lowHp * 0.8);
+    ui.vignette.style.opacity = hurtLevel;
     if (elapsed - +(ui.dmgdir.dataset.t || -99) < 1) {
       ui.dmgdir.style.opacity = 1 - (elapsed - +ui.dmgdir.dataset.t);
     } else {
@@ -774,11 +944,12 @@ void main() { o = uColor; }`;
     }
   }
 
-  function drawMesh(mesh, model, color, grid, fl) {
+  function drawMesh(mesh, model, color, grid, fl, sky) {
     gl.uniformMatrix4fv(scene.u.uModel, false, model);
     gl.uniform3fv(scene.u.uColor, color);
     gl.uniform1f(scene.u.uGrid, grid || 0);
     gl.uniform1f(scene.u.uFlash, fl || 0);
+    gl.uniform1f(scene.u.uSky, sky || 0);
     gl.bindVertexArray(mesh.vao);
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
   }
@@ -788,16 +959,15 @@ void main() { o = uColor; }`;
     drawMesh(boxMesh, m, color);
   }
 
-  function drawEnemy(e) {
-    const s = SPEC[e.type];
-    const fl = e.flash;
-    const body = [
-      s.color[0] + fl, s.color[1] + fl * 0.3, s.color[2] + fl * 0.3,
-    ];
-    const base = mat4Mul(mat4Trans(e.x, 0, e.z), mat4RotY(e.yaw));
-    const sw = Math.sin(e.phase) * 0.14;
-    part(base, -0.16, 0.4, sw, 0.2, 0.8, 0.22, [0.16, 0.16, 0.19]);
-    part(base, 0.16, 0.4, -sw, 0.2, 0.8, 0.22, [0.16, 0.16, 0.19]);
+  function drawRig(type, x, z, yaw, phase, fl, fall, sink) {
+    const s = SPEC[type];
+    const body = [s.color[0] + fl, s.color[1] + fl * 0.3, s.color[2] + fl * 0.3];
+    let base = mat4Mul(mat4Trans(x, -(sink || 0), z), mat4RotY(yaw));
+    if (fall) base = mat4Mul(base, mat4RotX(-fall));
+    const sw = Math.sin(phase) * 0.14;
+    const dark = [0.16, 0.16, 0.19];
+    part(base, -0.16, 0.4, sw, 0.2, 0.8, 0.22, dark);
+    part(base, 0.16, 0.4, -sw, 0.2, 0.8, 0.22, dark);
     part(base, 0, 1.15, 0, 0.62, 0.7, 0.36, body);
     part(base, 0, 1.15, 0.02, 0.5, 0.28, 0.4, [body[0]*0.6, body[1]*0.6, body[2]*0.6]);
     part(base, 0, 1.62, 0, 0.34, 0.32, 0.34, s.head);
@@ -813,10 +983,12 @@ void main() { o = uColor; }`;
     const reloadDip = player.reloading > 0
       ? Math.sin(Math.PI * clamp(1 - player.reloading / 1.4, 0, 1)) * 0.25
       : 0;
+    const hipR = ads ? 0.045 : 0.26 + bobX;
+    const hipY = ads ? -0.155 : -0.24 + bobY;
     const gp = [
-      player.x + f[0]*0.5 + r[0]*(0.26 + bobX),
-      1.7 + f[1]*0.5 - 0.24 + bobY - recoil*0.04 - reloadDip,
-      player.z + f[2]*0.5 + r[2]*(0.26 + bobX),
+      player.x + f[0]*0.5 + r[0]*hipR,
+      1.7 + f[1]*0.5 + hipY - recoil*0.04 - reloadDip,
+      player.z + f[2]*0.5 + r[2]*hipR,
     ];
     const base = mat4Mul(mat4Trans(gp[0], gp[1], gp[2]), mat4RotY(player.yaw));
     const dark = [0.38, 0.4, 0.46];
@@ -832,34 +1004,38 @@ void main() { o = uColor; }`;
     }
   }
 
-  function fxQuad(c, rw, uh, color) {
-    const { r, u } = camBasisCache;
-    const ax = c[0] - r[0]*rw/2 - u[0]*uh/2, ay = c[1] - r[1]*rw/2 - u[1]*uh/2, az = c[2] - r[2]*rw/2 - u[2]*uh/2;
-    const bx = c[0] + r[0]*rw/2 - u[0]*uh/2, by = c[1] + r[1]*rw/2 - u[1]*uh/2, bz = c[2] + r[2]*rw/2 - u[2]*uh/2;
-    const cx = c[0] + r[0]*rw/2 + u[0]*uh/2, cy = c[1] + r[1]*rw/2 + u[1]*uh/2, cz = c[2] + r[2]*rw/2 + u[2]*uh/2;
-    const dx = c[0] - r[0]*rw/2 + u[0]*uh/2, dy = c[1] - r[1]*rw/2 + u[1]*uh/2, dz = c[2] - r[2]*rw/2 + u[2]*uh/2;
+  function fxQuad(c, rd, ud, w, h, color, soft) {
+    const rw = rd[0]*w/2, ru = rd[1]*w/2, rv = rd[2]*w/2;
+    const uw = ud[0]*h/2, uu = ud[1]*h/2, uv = ud[2]*h/2;
+    const a = [c[0]-rw-uw, c[1]-ru-uu, c[2]-rv-uv];
+    const b = [c[0]+rw-uw, c[1]+ru-uu, c[2]+rv-uv];
+    const cc = [c[0]+rw+uw, c[1]+ru+uu, c[2]+rv+uv];
+    const d = [c[0]-rw+uw, c[1]-ru+uu, c[2]-rv+uv];
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
-      ax,ay,az, bx,by,bz, cx,cy,cz,
-      ax,ay,az, cx,cy,cz, dx,dy,dz,
+      a[0],a[1],a[2], 0,0,  b[0],b[1],b[2], 1,0,  cc[0],cc[1],cc[2], 1,1,
+      a[0],a[1],a[2], 0,0,  cc[0],cc[1],cc[2], 1,1,  d[0],d[1],d[2], 0,1,
     ]), gl.DYNAMIC_DRAW);
-    gl.uniform4f(effect.u.uColor, color[0], color[1], color[2], color[3]);
+    gl.uniform4f(fx.u.uColor, color[0], color[1], color[2], color[3]);
+    gl.uniform1f(fx.u.uSoft, soft || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
-  let camBasisCache = { r: [1,0,0], u: [0,1,0] };
-
   function render() {
     const { f, r, u } = camBasis();
-    camBasisCache = { r, u };
     let eye = [player.x, 1.7, player.z];
     if (shake > 0) {
       eye = [eye[0] + rand(-1,1)*shake*0.04, eye[1] + rand(-1,1)*shake*0.04, eye[2] + rand(-1,1)*shake*0.04];
     }
-    const proj = mat4Persp(75 * Math.PI / 180, canvas.width / Math.max(1, canvas.height), 0.05, 200);
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    const proj = mat4Persp(fovCur * Math.PI / 180, aspect, 0.05, 200);
     const view = viewMatrix(eye, r, u, f);
 
+    if (postOk) {
+      ensureFbo(canvas.width, canvas.height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    }
     gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clearColor(0.07, 0.08, 0.12, 1);
+    gl.clearColor(0.2, 0.14, 0.15, 1);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.BLEND);
@@ -870,9 +1046,13 @@ void main() { o = uColor; }`;
     gl.uniformMatrix4fv(scene.u.uView, false, view);
     gl.uniform3fv(scene.u.uCamPos, eye);
 
-    drawMesh(planeMesh, mat4Ident(), [0.17, 0.19, 0.22], 1, 0);
+    gl.depthMask(false);
+    drawMesh(boxMesh, mat4Mul(mat4Trans(eye[0], eye[1], eye[2]), mat4Scale(150, 150, 150)), [1,1,1], 0, 0, 1);
+    gl.depthMask(true);
 
-    const wallC = [0.28, 0.31, 0.38];
+    drawMesh(planeMesh, mat4Ident(), [0.24, 0.26, 0.3], 1, 0);
+
+    const wallC = [0.34, 0.37, 0.44];
     drawMesh(boxMesh, mat4Mul(mat4Trans(0, 2, -ARENA), mat4Scale(ARENA*2, 4, 1)), wallC);
     drawMesh(boxMesh, mat4Mul(mat4Trans(0, 2, ARENA), mat4Scale(ARENA*2, 4, 1)), wallC);
     drawMesh(boxMesh, mat4Mul(mat4Trans(-ARENA, 2, 0), mat4Scale(1, 4, ARENA*2)), wallC);
@@ -880,9 +1060,9 @@ void main() { o = uColor; }`;
 
     for (const c of crates) {
       const model = mat4Mul(mat4Trans(c.x, c.h / 2, c.z), mat4Scale(c.s, c.h, c.s));
-      drawMesh(boxMesh, model, [0.52, 0.42, 0.32]);
+      drawMesh(boxMesh, model, [0.62, 0.5, 0.38]);
       const top = mat4Mul(mat4Trans(c.x, c.h + 0.05, c.z), mat4Scale(c.s * 0.9, 0.1, c.s * 0.9));
-      drawMesh(boxMesh, top, [0.4, 0.32, 0.24]);
+      drawMesh(boxMesh, top, [0.48, 0.38, 0.28]);
     }
 
     for (const pk of pickups) {
@@ -898,7 +1078,12 @@ void main() { o = uColor; }`;
       }
     }
 
-    for (const e of enemies) drawEnemy(e);
+    for (const e of enemies) {
+      drawRig(e.type, e.x, e.z, e.yaw, e.phase, e.flash, 0, 0);
+    }
+    for (const c of corpses) {
+      drawRig(c.type, c.x, c.z, c.yaw, 0, 0, Math.min(1, c.t) * 1.45, Math.min(1, c.t) * 0.4);
+    }
 
     gl.clear(gl.DEPTH_BUFFER_BIT);
     drawGun(f, r, u);
@@ -906,23 +1091,25 @@ void main() { o = uColor; }`;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
-    gl.useProgram(effect.p);
-    gl.uniformMatrix4fv(effect.u.uProj, false, proj);
-    gl.uniformMatrix4fv(effect.u.uView, false, view);
+    gl.useProgram(fx.p);
+    gl.uniformMatrix4fv(fx.u.uProj, false, proj);
+    gl.uniformMatrix4fv(fx.u.uView, false, view);
     gl.bindVertexArray(fxVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, fxVbo);
 
+    const black = [0, 0, 0];
+    for (const e of enemies) {
+      if (e.dead) continue;
+      fxQuad([e.x, 0.03, e.z], [1, 0, 0], [0, 0, 1], 1.5, 1.5, [...black, 0.45], 1);
+    }
+
     for (const t of tracers) {
-      let end = t.b;
-      if (!end && t.e && !t.e.dead) {
-        end = [t.e.x, 1.2, t.e.z];
-      } else if (!end) {
-        end = t.b || [0, 0, 0];
-      }
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
-        t.a[0], t.a[1], t.a[2], end[0], end[1], end[2],
+        t.a[0], t.a[1], t.a[2], 0,0,
+        t.b[0], t.b[1], t.b[2], 1,0,
       ]), gl.DYNAMIC_DRAW);
-      gl.uniform4f(effect.u.uColor, t.c[0], t.c[1], t.c[2], Math.min(1, t.life));
+      gl.uniform4f(fx.u.uColor, t.c[0], t.c[1], t.c[2], Math.min(1, t.life));
+      gl.uniform1f(fx.u.uSoft, 0);
       gl.drawArrays(gl.LINES, 0, 2);
     }
 
@@ -930,17 +1117,36 @@ void main() { o = uColor; }`;
       if (e.dead || e.hp >= e.maxHp) continue;
       const frac = clamp(e.hp / e.maxHp, 0, 1);
       const c = [e.x, 2.1, e.z];
-      fxQuad(c, 0.9, 0.1, [0, 0, 0, 0.55]);
-      fxQuad([c[0] - (1 - frac) * 0.225 * r[0], c[1], c[2] - (1 - frac) * 0.225 * r[2]], 0.9 * frac, 0.07, [1, 0.25, 0.2, 0.9]);
+      fxQuad(c, r, u, 0.9, 0.1, [0, 0, 0, 0.55], 0);
+      const off = (1 - frac) * 0.225;
+      fxQuad([c[0] - off*r[0], c[1], c[2] - off*r[2]], r, u, 0.9 * frac, 0.07, [1, 0.25, 0.2, 0.9], 0);
     }
 
     for (const p of particles) {
-      fxQuad(p.p, p.size, p.size, [p.c[0], p.c[1], p.c[2], Math.min(1, p.life)]);
+      fxQuad(p.p, r, u, p.size, p.size, [p.c[0], p.c[1], p.c[2], Math.min(1, p.life)], 1);
     }
 
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
+
+    if (postOk) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.disable(gl.DEPTH_TEST);
+      const dmgFade = Math.max(0, 1 - (elapsed - player.lastDamage) * 1.6);
+      const lowHp = player.hp < 30 ? 0.3 + 0.15 * Math.sin(elapsed * 6) : 0;
+      gl.useProgram(post.p);
+      gl.bindVertexArray(postVao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, fboTex);
+      gl.uniform1i(post.u.uTex, 0);
+      gl.uniform1f(post.u.uTime, elapsed);
+      gl.uniform1f(post.u.uHurt, Math.min(1, dmgFade * 0.9 + lowHp));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.DEPTH_TEST);
+      gl.bindVertexArray(null);
+    }
   }
 
   function resize() {
@@ -990,7 +1196,7 @@ void main() { o = uColor; }`;
   });
   zoneR.addEventListener('pointermove', e => {
     if (e.pointerId !== lookId) return;
-    const sens = 0.005;
+    const sens = 0.005 * (fovCur / 75);
     player.yaw += (e.clientX - lookLX) * sens;
     player.pitch = clamp(player.pitch - (e.clientY - lookLY) * sens, -1.45, 1.45);
     lookLX = e.clientX; lookLY = e.clientY;
@@ -1008,6 +1214,17 @@ void main() { o = uColor; }`;
   ui.btnFire.addEventListener('pointerup', fireEnd);
   ui.btnFire.addEventListener('pointercancel', fireEnd);
   $('btnReload').addEventListener('pointerdown', e => { e.preventDefault(); startReload(); });
+  $('btnAds').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    ads = !ads;
+    $('btnAds').classList.toggle('held', ads);
+  });
+
+  $('btnMute').addEventListener('click', () => {
+    muted = !muted;
+    if (master) master.gain.value = muted ? 0 : 0.35;
+    $('btnMute').textContent = muted ? '🔇' : '🔊';
+  });
 
   if (!IS_TOUCH) {
     canvas.addEventListener('click', () => {
@@ -1015,13 +1232,19 @@ void main() { o = uColor; }`;
     });
     document.addEventListener('mousemove', e => {
       if (document.pointerLockElement !== canvas) return;
-      player.yaw += e.movementX * 0.0022;
-      player.pitch = clamp(player.pitch - e.movementY * 0.0022, -1.45, 1.45);
+      const sens = 0.0022 * (fovCur / 75);
+      player.yaw += e.movementX * sens;
+      player.pitch = clamp(player.pitch - e.movementY * sens, -1.45, 1.45);
     });
     document.addEventListener('mousedown', e => {
-      if (document.pointerLockElement === canvas && e.button === 0) firing = true;
+      if (document.pointerLockElement !== canvas) return;
+      if (e.button === 0) firing = true;
+      if (e.button === 2) ads = true;
     });
-    document.addEventListener('mouseup', e => { if (e.button === 0) firing = false; });
+    document.addEventListener('mouseup', e => {
+      if (e.button === 0) firing = false;
+      if (e.button === 2) ads = false;
+    });
   }
   document.addEventListener('keydown', e => {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
@@ -1044,6 +1267,7 @@ void main() { o = uColor; }`;
     ui.overlay.hidden = true;
     ui.death.hidden = true;
     playing = true;
+    startMusic();
     if (IS_TOUCH && document.documentElement.requestFullscreen) {
       document.documentElement.requestFullscreen().catch(() => {});
     }

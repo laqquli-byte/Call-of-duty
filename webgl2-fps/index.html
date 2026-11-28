@@ -56,11 +56,14 @@
   #joyKnob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%; background: rgba(255,255,255,.35); transform: translate(-50%, -50%); }
   body.touch #joyBase.live { display: block; }
 
-  #btnFire, #btnReload { position: absolute; border-radius: 50%; display: none; align-items: center; justify-content: center; font-weight: 700; letter-spacing: 1px; pointer-events: auto; touch-action: none; z-index: 10; }
+  #btnFire, #btnReload, #btnAds { position: absolute; border-radius: 50%; display: none; align-items: center; justify-content: center; font-weight: 700; letter-spacing: 1px; pointer-events: auto; touch-action: none; z-index: 10; }
   #btnFire { right: 22px; bottom: calc(70px + env(safe-area-inset-bottom)); width: 92px; height: 92px; font-size: 17px; background: rgba(255, 70, 50, .28); border: 2px solid rgba(255, 90, 70, .6); }
   #btnFire.held { background: rgba(255, 70, 50, .55); }
   #btnReload { right: 128px; bottom: calc(150px + env(safe-area-inset-bottom)); width: 64px; height: 64px; font-size: 11px; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.4); }
-  body.touch #btnFire, body.touch #btnReload { display: flex; }
+  #btnAds { right: 40px; bottom: calc(180px + env(safe-area-inset-bottom)); width: 60px; height: 60px; font-size: 11px; background: rgba(80, 160, 255, .18); border: 2px solid rgba(100, 170, 255, .5); }
+  #btnAds.held { background: rgba(100, 170, 255, .45); }
+  body.touch #btnFire, body.touch #btnReload, body.touch #btnAds { display: flex; }
+  #btnMute { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 50%; transform: translateX(50%); width: 38px; height: 38px; border-radius: 50%; background: rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.25); color: #fff; font-size: 16px; display: flex; align-items: center; justify-content: center; pointer-events: auto; z-index: 11; }
 
   #overlay, #death { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgba(6, 8, 12, .82); backdrop-filter: blur(4px); z-index: 30; text-align: center; padding: 24px; }
   #overlay h1, #death h1 { font-size: 44px; letter-spacing: 6px; }
@@ -91,16 +94,19 @@
   <div id="joyBase"><div id="joyKnob"></div></div>
   <div id="btnFire">ATEŞ</div>
   <div id="btnReload">ŞARJÖR</div>
+  <div id="btnAds">NİŞAN</div>
+  <button id="btnMute">🔊</button>
   <div id="overlay">
     <h1>WEBGL OPS</h1>
-    <p><b>Mobil:</b> sol yarı = hareket (joystick), sağ yarı = bakış, ATEŞ düğmesine basılı tut. Nişan yardımı açıktır.<br><b>Masaüstü:</b> WASD + fare (tıkla &amp; kilitle), sol tık/Space = ateş, R = şarjör, ok tuşları = bakış.</p>
-    <p>Üç düşman tipi: <b style="color:#ff5252">Piyade</b> (taburcu), <b style="color:#ff9a3d">Baskıncı</b> (hızlı, yakın dövüş), <b style="color:#a08cff">Ağır</b> (dayanıklı, güçlü). Ölen düşmanlar can/cephane paketi bırakır. Art arda öldürünce kombo çarpanı kazanır, 4 saniye hasar almazsan canın yenilenir.</p>
+    <p><b>Mobil:</b> sol yarı = hareket (joystick, sonuna kadar it = koşu), sağ yarı = bakış, ATEŞ'e basılı tut, NİŞAN = dürbün. Nişan yardımı açıktır.<br><b>Masaüstü:</b> WASD + fare (tıkla &amp; kilitle), sol tık/Space = ateş, sağ tık = dürbün, Shift = koşu, R = şarjör, ok tuşları = bakış.</p>
+    <p>Üç düşman tipi: <b style="color:#ff5252">Piyade</b> (taburcu), <b style="color:#ff9a3d">Baskıncı</b> (hızlı, yakın dövüş), <b style="color:#a08cff">Ağır</b> (dayanıklı, güçlü). Ölen düşmanlar can/cephane paketi bırakır. Kombo yap, NİŞAN ile dürbüne gir, koşmak için joystick'i sonuna kadar it (Shift). 4 sn hasar almazsan canın yenilenir.</p>
     <button id="btnStart">BAŞLAT</button>
     <p id="glerror" hidden style="color:#ff6b5e">Bu cihaz/tarayıcı WebGL2 desteklemiyor.</p>
   </div>
   <div id="death" hidden>
     <h1>ÖLDÜN</h1>
-    <p>PUAN: <span id="finalScore">0</span> · KILL: <span id="finalKills">0</span> · DALGA: <span id="finalWave">1</span></p>
+    <p>PUAN: <span id="statScore">0</span> · KILL: <span id="statKills">0</span> · DALGA: <span id="statWave">1</span><br>
+    İSABET: <span id="statAcc">0%</span> · KAFA VURUŞU: <span id="statHead">0</span></p>
     <button id="btnRetry">TEKRAR DENE</button>
   </div>
 </div>
