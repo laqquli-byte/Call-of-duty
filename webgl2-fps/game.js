@@ -71,18 +71,18 @@ void main() {
   vec3 N = normalize(vNormal);
   vec3 L = normalize(vec3(0.4, 1.0, 0.3));
   float diff = max(dot(N, L), 0.0);
-  vec3 col = uColor * (0.35 + 0.65 * diff);
+  vec3 col = uColor * (0.45 + 0.55 * diff);
   if (uGrid > 0.5) {
     vec2 gp = vWorld.xz * 0.5;
     vec2 g = abs(fract(gp) - 0.5) / max(fwidth(gp), vec2(1e-4));
     float line = 1.0 - min(min(g.x, g.y), 1.0);
-    col = mix(col, vec3(0.15, 0.5, 0.45), line * 0.35);
+    col = mix(col, vec3(0.15, 0.55, 0.5), line * 0.5);
   }
   col += uFlash * vec3(0.10, 0.08, 0.03);
   float d = distance(vWorld, uCamPos);
-  float fog = clamp(d / 70.0, 0.0, 1.0);
+  float fog = clamp(d / 90.0, 0.0, 1.0);
   fog *= fog;
-  o = vec4(mix(col, vec3(0.05, 0.06, 0.09), fog), 1.0);
+  o = vec4(mix(col, vec3(0.07, 0.08, 0.12), fog), 1.0);
 }`;
 
   const lineVS = `#version 300 es
@@ -440,6 +440,11 @@ void main() { o = uColor; }`;
   function update(dt) {
     elapsed += dt;
 
+    if (keys.ArrowLeft) player.yaw -= 2.4 * dt;
+    if (keys.ArrowRight) player.yaw += 2.4 * dt;
+    if (keys.ArrowUp) player.pitch = clamp(player.pitch + 1.8 * dt, -1.45, 1.45);
+    if (keys.ArrowDown) player.pitch = clamp(player.pitch - 1.8 * dt, -1.45, 1.45);
+
     let ix = joy.x + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
     let iy = -joy.y + (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
     const il = Math.hypot(ix, iy);
@@ -577,9 +582,9 @@ void main() { o = uColor; }`;
     gl.uniformMatrix4fv(scene.u.uView, false, view);
     gl.uniform3fv(scene.u.uCamPos, eye);
 
-    drawMesh(planeMesh, mat4Ident(), [0.13, 0.15, 0.17], 1, 0);
+    drawMesh(planeMesh, mat4Ident(), [0.17, 0.19, 0.22], 1, 0);
 
-    const wallC = [0.18, 0.20, 0.24];
+    const wallC = [0.28, 0.31, 0.38];
     drawMesh(boxMesh, mat4Mul(mat4Trans(0, 2, -ARENA), mat4Scale(ARENA*2, 4, 1)), wallC);
     drawMesh(boxMesh, mat4Mul(mat4Trans(0, 2, ARENA), mat4Scale(ARENA*2, 4, 1)), wallC);
     drawMesh(boxMesh, mat4Mul(mat4Trans(-ARENA, 2, 0), mat4Scale(1, 4, ARENA*2)), wallC);
@@ -587,17 +592,17 @@ void main() { o = uColor; }`;
 
     for (const c of crates) {
       const model = mat4Mul(mat4Trans(c.x, c.h / 2, c.z), mat4Scale(c.s, c.h, c.s));
-      drawMesh(boxMesh, model, [0.33, 0.28, 0.23]);
+      drawMesh(boxMesh, model, [0.52, 0.42, 0.32]);
     }
 
     for (const e of enemies) {
       const fl = e.flash;
       const body = mat4Mul(mat4Trans(e.x, 0.95, e.z), mat4Scale(0.8, 1.3, 0.55));
-      drawMesh(boxMesh, body, [0.55 + fl*0.45, 0.16, 0.15]);
+      drawMesh(boxMesh, body, [0.85 + fl*0.15, 0.2, 0.18]);
       const legs = mat4Mul(mat4Trans(e.x, 0.2, e.z), mat4Scale(0.62, 0.4, 0.45));
-      drawMesh(boxMesh, legs, [0.2, 0.2, 0.22]);
+      drawMesh(boxMesh, legs, [0.25, 0.25, 0.28]);
       const head = mat4Mul(mat4Trans(e.x, 1.72, e.z), mat4Scale(0.45, 0.45, 0.45));
-      drawMesh(boxMesh, head, [0.75 + fl*0.25, 0.22, 0.2]);
+      drawMesh(boxMesh, head, [0.95 + fl*0.05, 0.3, 0.26]);
       const gun = mat4Mul(
         mat4Trans(e.x + Math.cos(player.yaw)*0.5, 1.35, e.z + Math.sin(player.yaw)*0.5),
         mat4Scale(0.14, 0.14, 0.7)
@@ -615,7 +620,7 @@ void main() { o = uColor; }`;
     drawMesh(
       boxMesh,
       mat4Mul(mat4Mul(mat4Trans(gp[0], gp[1], gp[2]), mat4RotY(player.yaw)), mat4Scale(0.09, 0.11, 0.55)),
-      [0.12, 0.13, 0.15]
+      [0.18, 0.2, 0.24]
     );
     if (flash > 0.05) {
       const mp = [gp[0] + f[0]*0.35, gp[1] + f[1]*0.35, gp[2] + f[2]*0.35];
@@ -722,10 +727,15 @@ void main() { o = uColor; }`;
     document.addEventListener('mouseup', e => { if (e.button === 0) firing = false; });
   }
   document.addEventListener('keydown', e => {
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     keys[e.code] = true;
     if (e.code === 'KeyR') startReload();
+    if (e.code === 'Space' && playing) firing = true;
   });
-  document.addEventListener('keyup', e => { keys[e.code] = false; });
+  document.addEventListener('keyup', e => {
+    keys[e.code] = false;
+    if (e.code === 'Space') firing = false;
+  });
   document.addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
   document.addEventListener('dblclick', e => e.preventDefault());

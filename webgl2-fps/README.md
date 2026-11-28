@@ -19,8 +19,8 @@ Telefonda denemek için bilgisayarında sunucuyu başlatıp aynı ağdaki telefo
 | Eylem | Mobil | Masaüstü |
 |---|---|---|
 | Hareket | Sol yarıda parmağını kaydır (dinamik joystick) | W A S D |
-| Bakış | Sağ yarıda sürükle | Fare (tıkla → pointer lock) |
-| Ateş | ATEŞ düğmesine basılı tut | Sol tık (basılı tut = otomatik) |
+| Bakış | Sağ yarıda sürükle | Fare (tıkla → pointer lock) veya ← → ↑ ↓ |
+| Ateş | ATEŞ düğmesine basılı tut | Sol tık veya Space (basılı tut = otomatik) |
 | Şarjör | ŞARJÖR düğmesi | R |
 
 ## Oyun
@@ -35,3 +35,10 @@ Telefonda denemek için bilgisayarında sunucuyu başlatıp aynı ağdaki telefo
 
 - `index.html` — HUD, dokunmatik kontrollerin yerleşimi ve stiller.
 - `game.js` — WebGL2 render (MAT4 matematiği, shader'lar, mesh'ler), oyun döngüsü, düşman AI, çarpışma, ses sentezi.
+
+## Ekran Görüntüleri
+
+| | |
+|---|---|
+| ![Masaüstü oyun içi](screenshots/action2.png) | ![Masaüstü çatışma](screenshots/action3.png) |
+| ![Mobil oyun içi](screenshots/mobile-game.png) | ![Mobil menü](screenshots/mobile-menu.png) |
