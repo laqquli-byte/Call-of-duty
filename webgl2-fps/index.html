@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a0c10">
+<title>WEBGL OPS — Mobil FPS</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0c10; touch-action: none; overscroll-behavior: none; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #e8eaed; user-select: none; -webkit-user-select: none; }
+  #gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+
+  #zoneL, #zoneR { position: absolute; top: 0; height: 100%; touch-action: none; pointer-events: auto; display: none; }
+  #zoneL { left: 0; width: 45%; }
+  #zoneR { right: 0; width: 55%; }
+  body.touch #zoneL, body.touch #zoneR { display: block; }
+
+  #topbar { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: center; }
+  #healthwrap { width: 170px; max-width: 40vw; height: 12px; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.25); border-radius: 3px; overflow: hidden; }
+  #healthbar { height: 100%; width: 100%; background: #35d07f; transition: width .15s linear; }
+  #stats { font-size: 14px; font-weight: 600; letter-spacing: .5px; text-shadow: 0 1px 3px #000; background: rgba(0,0,0,.35); padding: 4px 10px; border-radius: 4px; }
+
+  #crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); transition: transform .09s ease-out; }
+  #crosshair.fire { transform: translate(-50%, -50%) scale(1.35); }
+  #crosshair::before { content: ""; position: absolute; inset: 0; background: linear-gradient(to right, rgba(255,255,255,.9) 0 8px, transparent 8px 14px, rgba(255,255,255,.9) 14px 22px); height: 2px; top: 10px; }
+  #crosshair::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(255,255,255,.9) 0 8px, transparent 8px 14px, rgba(255,255,255,.9) 14px 22px); width: 2px; left: 10px; }
+
+  #hitmarker { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(45deg); font-size: 30px; font-weight: 700; color: #ffd24a; opacity: 0; transition: opacity .18s; text-shadow: 0 0 6px #000; }
+  #hitmarker.on { opacity: 1; transition: none; }
+  #hitmarker.head { color: #ff5252; }
+
+  #combo { position: absolute; left: 50%; top: 57%; transform: translateX(-50%); font-size: 24px; font-weight: 800; color: #ffd24a; text-shadow: 0 2px 6px #000; opacity: 0; transition: opacity .25s; }
+
+  #ammo { position: absolute; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); font-size: 32px; font-weight: 700; text-shadow: 0 2px 6px #000; }
+  #ammo span { font-size: 16px; font-weight: 500; opacity: .7; }
+  #ammo.low { color: #ff6b5e; }
+  #ammo.reloading { color: #ffd24a; font-size: 22px; }
+
+  #banner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font-size: 30px; font-weight: 800; letter-spacing: 3px; text-shadow: 0 2px 8px #000; opacity: 0; white-space: nowrap; }
+  #banner.show { animation: bannerAnim 2.2s ease forwards; }
+  @keyframes bannerAnim { 0% { opacity: 0; transform: translateX(-50%) scale(.85); } 15% { opacity: 1; transform: translateX(-50%) scale(1); } 75% { opacity: 1; } 100% { opacity: 0; } }
+
+  .popup { position: absolute; transform: translate(-50%, -50%); font-size: 16px; font-weight: 800; color: #ffd24a; text-shadow: 0 1px 4px #000; animation: pop .8s ease-out forwards; pointer-events: none; white-space: nowrap; }
+  .popup.head { color: #ff6b5e; font-size: 18px; }
+  @keyframes pop { 0% { opacity: 1; transform: translate(-50%, -50%); } 100% { opacity: 0; transform: translate(-50%, -170%); } }
+
+  #dmgdir { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; }
+  #dmgdir::before { content: ""; position: absolute; left: -55px; top: -180px; width: 110px; height: 30px; background: radial-gradient(ellipse at center, rgba(255, 60, 40, .9), rgba(255, 60, 40, 0) 72%); }
+
+  #vignette { position: absolute; inset: 0; box-shadow: inset 0 0 130px 45px rgba(255, 30, 20, .75); opacity: 0; }
+
+  #joyBase { position: absolute; width: 120px; height: 120px; border: 2px solid rgba(255,255,255,.3); border-radius: 50%; background: rgba(255,255,255,.06); transform: translate(-50%, -50%); display: none; }
+  #joyKnob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; border-radius: 50%; background: rgba(255,255,255,.35); transform: translate(-50%, -50%); }
+  body.touch #joyBase.live { display: block; }
+
+  #btnFire, #btnReload, #btnAds { position: absolute; border-radius: 50%; display: none; align-items: center; justify-content: center; font-weight: 700; letter-spacing: 1px; pointer-events: auto; touch-action: none; z-index: 10; }
+  #btnFire { right: 22px; bottom: calc(70px + env(safe-area-inset-bottom)); width: 92px; height: 92px; font-size: 17px; background: rgba(255, 70, 50, .28); border: 2px solid rgba(255, 90, 70, .6); }
+  #btnFire.held { background: rgba(255, 70, 50, .55); }
+  #btnReload { right: 128px; bottom: calc(150px + env(safe-area-inset-bottom)); width: 64px; height: 64px; font-size: 11px; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.4); }
+  #btnAds { right: 40px; bottom: calc(180px + env(safe-area-inset-bottom)); width: 60px; height: 60px; font-size: 11px; background: rgba(80, 160, 255, .18); border: 2px solid rgba(100, 170, 255, .5); }
+  #btnAds.held { background: rgba(100, 170, 255, .45); }
+  body.touch #btnFire, body.touch #btnReload, body.touch #btnAds { display: flex; }
+  #btnMute { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 50%; transform: translateX(50%); width: 38px; height: 38px; border-radius: 50%; background: rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.25); color: #fff; font-size: 16px; display: flex; align-items: center; justify-content: center; pointer-events: auto; z-index: 11; }
+
+  #minimap { position: absolute; top: calc(52px + env(safe-area-inset-top)); right: 12px; width: 110px; height: 110px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.35); pointer-events: none; }
+  #bossbar { position: absolute; top: calc(54px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(420px, 56vw); display: none; text-align: center; pointer-events: none; }
+  #bossbar.on { display: block; }
+  #bossbar span { font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #ff6b5e; text-shadow: 0 1px 3px #000; }
+  #bossfillwrap { height: 10px; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.3); border-radius: 3px; overflow: hidden; margin-top: 3px; }
+  #bossfill { height: 100%; width: 100%; background: linear-gradient(90deg, #a01010, #ff4030); }
+  #announce { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); font-size: 26px; font-weight: 800; letter-spacing: 3px; color: #ffd24a; text-shadow: 0 2px 8px #000; opacity: 0; white-space: nowrap; pointer-events: none; }
+  #announce.show { animation: bannerAnim 1.6s ease forwards; }
+  #wbar { position: absolute; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; pointer-events: auto; }
+  .wbtn { font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #fff; padding: 9px 12px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.3); border-radius: 5px; cursor: pointer; touch-action: none; }
+  .wbtn.active { background: rgba(211, 74, 58, .55); border-color: #ff8a70; }
+  .wbtn b { opacity: .55; font-weight: 600; margin-right: 4px; }
+  #wname { position: absolute; right: 16px; bottom: calc(58px + env(safe-area-inset-bottom)); font-size: 12px; font-weight: 700; letter-spacing: 2px; opacity: .8; text-shadow: 0 1px 4px #000; pointer-events: none; }
+  #btnNade { position: absolute; right: 22px; bottom: calc(262px + env(safe-area-inset-bottom)); width: 62px; height: 62px; border-radius: 50%; font-size: 24px; display: none; align-items: center; justify-content: center; background: rgba(120, 200, 90, .2); border: 2px solid rgba(140, 220, 110, .55); pointer-events: auto; touch-action: none; z-index: 10; }
+  body.touch #btnNade { display: flex; }
+  #nadeCt { position: absolute; right: -4px; top: -4px; width: 22px; height: 22px; border-radius: 50%; background: #2c7a2c; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  #btnPause { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(50% + 30px); width: 38px; height: 38px; border-radius: 50%; background: rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.25); color: #fff; font-size: 15px; display: flex; align-items: center; justify-content: center; pointer-events: auto; z-index: 11; }
+  #overlay, #pause, #death { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgba(6, 8, 12, .82); backdrop-filter: blur(4px); z-index: 30; text-align: center; padding: 24px; }
+  #pause { background: rgba(6, 8, 12, .88); }
+  #pause h2 { font-size: 30px; letter-spacing: 4px; }
+  #pause label { font-size: 13px; opacity: .9; display: flex; align-items: center; gap: 10px; }
+  #pause input[type=range] { pointer-events: auto; width: 170px; }
+  #pause .btnrow { display: flex; gap: 10px; }
+  #pause button.secondary { background: #3a5a8a; }
+  .menu-best { font-size: 14px; font-weight: 700; color: #ffd24a; letter-spacing: 1px; }
+  .newrec { color: #35d07f; font-weight: 800; letter-spacing: 2px; }
+  #overlay h1, #death h1 { font-size: 44px; letter-spacing: 6px; }
+  #overlay p, #death p { max-width: 460px; line-height: 1.5; opacity: .85; font-size: 14px; }
+  #overlay button, #pause button, #death button { pointer-events: auto; font: inherit; font-size: 20px; font-weight: 700; letter-spacing: 2px; padding: 14px 46px; color: #fff; background: #d34a3a; border: none; border-radius: 6px; cursor: pointer; }
+  #overlay button:active, #death button:active { transform: scale(.97); }
+  #death { background: rgba(40, 5, 5, .82); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud">
+  <div id="zoneL"></div>
+  <div id="zoneR"></div>
+  <div id="topbar">
+    <div id="healthwrap"><div id="healthbar"></div></div>
+    <div id="stats"><span id="score">0</span> PUAN · <span id="kills">0</span> KILL · DALGA <span id="wave">1</span> · DÜŞMAN <span id="ecount">0</span></div>
+  </div>
+  <div id="dmgdir"></div>
+  <canvas id="minimap" width="110" height="110"></canvas>
+  <div id="bossbar"><span id="bossname">BOSS</span><div id="bossfillwrap"><div id="bossfill"></div></div></div>
+  <div id="announce"></div>
+  <div id="crosshair"></div>
+  <div id="hitmarker">✕</div>
+  <div id="combo"></div>
+  <div id="popups"></div>
+  <div id="ammo">30 <span id="reserve">/ 90</span></div>
+  <div id="wname">TÜFEK</div>
+  <div id="banner"></div>
+  <div id="vignette"></div>
+  <div id="joyBase"><div id="joyKnob"></div></div>
+  <div id="btnFire">ATEŞ</div>
+  <div id="btnReload">ŞARJÖR</div>
+  <div id="btnAds">NİŞAN</div>
+  <div id="btnNade">💣<span id="nadeCt">2</span></div>
+  <div id="wbar">
+    <button class="wbtn active" id="btnW1"><b>1</b>TÜFEK</button>
+    <button class="wbtn" id="btnW2"><b>2</b>POMPALI</button>
+    <button class="wbtn" id="btnW3"><b>3</b>HAFİ</button>
+  </div>
+  <button id="btnPause">⏸</button>
+  <button id="btnMute">🔊</button>
+  <div id="pause" hidden>
+    <h2>DURAKLATILDI</h2>
+    <label>HASSASİYET <input type="range" id="sensSlider" min="40" max="220" value="100"></label>
+    <div class="btnrow">
+      <button id="btnResume">DEVAM</button>
+      <button id="btnQuit" class="secondary">MENÜ</button>
+    </div>
+  </div>
+  <div id="overlay">
+    <h1>WEBGL OPS</h1>
+    <p><b>Mobil:</b> sol yarı = hareket (joystick, sonuna kadar it = koşu), sağ yarı = bakış, ATEŞ'e basılı tut, NİŞAN = dürbün, 💣 = el bombası, alttaki butonlarla silah değiştir. Nişan yardımı açıktır.<br><b>Masaüstü:</b> WASD + fare (tıkla &amp; kilitle), sol tık/Space = ateş, sağ tık = dürbün, Shift = koşu, R = şarjör, <b>1/2/3</b> = silah, <b>G</b> = el bombası, <b>Esc</b> = duraklat, ok tuşları = bakış.</p>
+    <p>Üç düşman tipi: <b style="color:#ff5252">Piyade</b> (taburcu), <b style="color:#ff9a3d">Baskıncı</b> (hızlı, yakın dövüş), <b style="color:#a08cff">Ağır</b> (dayanıklı, güçlü). Ölen düşmanlar can/cephane paketi bırakır. Kombo yap, NİŞAN ile dürbüne gir, koşmak için joystick'i sonuna kadar it (Shift). 4 sn hasar almazsan canın yenilenir.</p>
+    <p style="color:#ff6b5e;font-weight:700">⚠ Her 5. dalga BOSS gelir! Her dalga sonunda +1 bomba.</p>
+    <p class="menu-best" id="menuBest" hidden></p>
+    <button id="btnStart">BAŞLAT</button>
+    <p id="glerror" hidden style="color:#ff6b5e">Bu cihaz/tarayıcı WebGL2 desteklemiyor.</p>
+  </div>
+  <div id="death" hidden>
+    <h1>ÖLDÜN</h1>
+    <p>PUAN: <span id="statScore">0</span> · KILL: <span id="statKills">0</span> · DALGA: <span id="statWave">1</span><br>
+    İSABET: <span id="statAcc">0%</span> · KAFA VURUŞU: <span id="statHead">0</span> · REKOR: <span id="bestScore">0</span></p>
+    <p class="newrec" id="newRec" hidden>★ YENİ REKORD! ★</p>
+    <button id="btnRetry">TEKRAR DENE</button>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
